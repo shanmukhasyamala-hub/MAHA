@@ -1,0 +1,6 @@
+{
+  "name": "MAHA — Personal AI Life Companion",
+  "description": "Making Every Day Easier, Healthier & Happier. A complete digital companion for Indian mothers, parents, and families combining health, medicines, nutrition, fitness, calendar, tasks, finances, family, and devotional traditions.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

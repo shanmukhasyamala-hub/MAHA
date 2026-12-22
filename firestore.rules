@@ -1,0 +1,106 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Strict per-user isolation for user profile document
+    match /users/{userId} {
+      allow read, create, update, delete: if isOwner(userId);
+
+      // Explicit per-user isolated subcollections
+      match /healthReports/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /medicines/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /medicineLogs/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /appointments/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /foodLogs/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /skinLogs/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /hairLogs/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /fitnessLogs/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /tasks/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /shoppingLists/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /shoppingItems/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /expenses/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /calendarEvents/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /sankalps/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /templeVisits/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /recipes/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /savedVideos/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /familyMembers/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /diaryEntries/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /notifications/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /documents/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /dailySummaries/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /appState/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /fcmTokens/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /emergencyContacts/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /celebrationContacts/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /achievements/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

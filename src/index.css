@@ -1,0 +1,187 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --font-display: 'Fraunces', 'Playfair Display', 'Noto Sans Telugu', Georgia, serif;
+  --font-serif-italic: 'Playfair Display', 'Fraunces', 'Noto Sans Telugu', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans Telugu', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Warm Cream Scrapbook Card Surface Tokens (Matching Reference UI) */
+  --maha-bg: #FFFBF2;
+  --maha-surface: #FFFBF2;
+  --maha-surface-alt: #F6EFE0;
+  --maha-border: rgba(74, 18, 35, 0.22);
+  --maha-text: #2D221E;
+  --maha-text-muted: #675248;
+
+  /* Dynamic Deity Theme Tokens (Overridden live by applyThemeToDocument) */
+  --deity-nav-bg: #661B32;
+  --deity-hero-from: #74253A;
+  --deity-hero-to: #943B4D;
+  --deity-canvas-from: #943B4D;
+  --deity-canvas-to: #B65850;
+  --deity-active-pill: #C4385D;
+  --deity-active-pill-text: #FFFFFF;
+  --deity-accent: #B42E58;
+  --deity-accent-strong: #7A1B3A;
+  --deity-accent-soft: #FCE4EC;
+  --deity-secondary: #D4AF37;
+  --deity-secondary-soft: #FBF4DE;
+  --deity-tint-bg: #943B4D;
+  --deity-banner-from: #74253A;
+  --deity-banner-to: #943B4D;
+  --deity-border: rgba(189, 56, 101, 0.35);
+  --deity-card-border: #4A1223;
+  --deity-gold: #F2C96B;
+  --deity-glow: rgba(233, 30, 99, 0.42);
+}
+
+.dark {
+  --maha-bg: #1E1918;
+  --maha-surface: #251F1E;
+  --maha-surface-alt: #302826;
+  --maha-border: rgba(255, 244, 224, 0.16);
+  --maha-text: #FAF2E8;
+  --maha-text-muted: #CDBCB0;
+}
+
+html {
+  font-family: var(--font-sans);
+  background-color: var(--deity-nav-bg);
+  color: var(--maha-text);
+  scroll-behavior: smooth;
+}
+
+html[data-font-size="small"] {
+  font-size: 14px;
+}
+
+html[data-font-size="medium"] {
+  font-size: 16px;
+}
+
+html[data-font-size="large"] {
+  font-size: 18px;
+}
+
+html[data-high-contrast="true"] {
+  --maha-border: rgba(45, 34, 30, 0.45);
+  --maha-text-muted: #46352E;
+}
+
+.dark[data-high-contrast="true"] {
+  --maha-border: rgba(255, 249, 241, 0.38);
+  --maha-text-muted: #EADCD2;
+}
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+body {
+  background: linear-gradient(180deg, var(--deity-hero-from) 0%, var(--deity-canvas-from) 32%, var(--deity-canvas-to) 100%);
+  background-attachment: fixed;
+  color: var(--maha-text);
+  overflow-x: hidden;
+  min-height: 100vh;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-serif-italic {
+  font-family: var(--font-serif-italic);
+  font-style: italic;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrapbook-meets-modern-dashboard hard-offset cards matching reference screenshots */
+.maha-card {
+  background-color: var(--maha-surface);
+  border: 2px solid var(--deity-card-border);
+  border-radius: 1.125rem;
+  box-shadow: 0 5px 0 0 rgba(20, 10, 12, 0.34), 0 10px 24px -8px rgba(0, 0, 0, 0.28);
+}
+
+.maha-card-gold {
+  background-color: var(--maha-surface);
+  border: 2.5px solid var(--deity-gold);
+  border-radius: 1.125rem;
+  box-shadow: 0 5px 0 0 rgba(20, 10, 12, 0.36), 0 10px 24px -8px rgba(0, 0, 0, 0.3);
+}
+
+.maha-pill-btn {
+  background-color: var(--maha-surface);
+  color: var(--maha-text);
+  border: 1.5px solid var(--deity-card-border);
+  box-shadow: 0 2px 0 0 rgba(15, 8, 10, 0.25);
+  transition: transform 0.14s ease, background-color 0.16s ease, box-shadow 0.14s ease;
+}
+
+.maha-pill-btn:hover {
+  transform: translateY(-1px);
+}
+
+.maha-pill-btn-active {
+  background-color: var(--deity-active-pill);
+  color: var(--deity-active-pill-text);
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 2px 0 0 rgba(15, 8, 10, 0.32);
+}
+
+.maha-surface-alt {
+  background-color: var(--maha-surface-alt);
+}
+
+.deity-banner {
+  background: linear-gradient(135deg, var(--deity-banner-from) 0%, var(--deity-banner-to) 100%);
+  border: 1.5px solid var(--deity-gold);
+}
+
+.maha-gold-title {
+  background: linear-gradient(180deg, #FFF5CC 0%, #F4CA64 46%, #D08D28 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 3px 6px rgba(24, 10, 6, 0.55));
+}
+
+.maha-dock {
+  background-color: var(--maha-surface);
+  border: 2px solid var(--deity-card-border);
+  box-shadow: 0 6px 0 0 rgba(15, 8, 10, 0.36), 0 14px 30px rgba(0, 0, 0, 0.32);
+}
+
+/* Subtle scrollbar polish */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 245, 225, 0.32);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 245, 225, 0.52);
+}
