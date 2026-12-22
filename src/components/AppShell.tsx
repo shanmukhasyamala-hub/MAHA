@@ -32,6 +32,7 @@ import { useMaha } from '../context/MahaContext';
 import { LOTUS_EMBLEM_URL } from '../data/seedData';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import type { ModuleId } from '../types/maha';
+import { getProfileDisplayName } from '../utils/notificationEngine';
 import { CelebrationModal } from './CelebrationModal';
 import { EmergencySosDrawer } from './EmergencySosDrawer';
 import { FloatingCompanionBubble } from './FloatingCompanionBubble';
@@ -157,15 +158,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   if (!userData) return null;
 
   const profile = userData.profile;
-  const displayProfileName = profile.preferences.prefixAmma
-    ? `${profile.nickname || profile.name} Amma`
-    : profile.nickname || profile.name;
+  const displayProfileName = getProfileDisplayName(profile);
 
   return (
     <div className="min-h-screen flex flex-col text-[var(--maha-text)]">
       {/* Top Colored Navigation Bar (Matching Reference UI Screenshots) */}
       <header
-        className="sticky top-0 z-40 h-14 lg:h-16 px-3 sm:px-5 lg:px-7 border-b border-white/15 flex items-center justify-between gap-2.5 lg:gap-4 shadow-md"
+        className="sticky top-0 z-40 h-14 lg:h-16 px-3 sm:px-4 xl:px-5 border-b border-white/15 flex items-center justify-between gap-2 shadow-md"
         style={{ backgroundColor: 'var(--deity-nav-bg)' }}
       >
         {/* Left: Menu Drawer Button + Day Deity Emblem + MAHA Branding */}
@@ -193,15 +192,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span className="block font-display text-base sm:text-lg font-bold tracking-wide text-white">
                 MAHA
               </span>
-              <span className="hidden sm:block text-[10px] text-white/75 whitespace-nowrap">
+              <span className="hidden 2xl:block text-[10px] text-white/75 whitespace-nowrap">
                 Every Moment. Every Version of You.
               </span>
             </div>
           </button>
         </div>
 
-        {/* Center: Crisp Rounded Pill Tabs (Desktop lg+) */}
-        <nav aria-label="Primary Navigation" className="hidden xl:flex items-center gap-1.5">
+        {/* Center: Crisp Rounded Pill Tabs (Desktop xl+) */}
+        <nav aria-label="Primary Navigation" className="hidden xl:flex items-center gap-1">
           {TOP_NAV_PILLS.map((pill) => {
             const isActive = activeModule === pill.id;
             return (
@@ -210,7 +209,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => setActiveModule(pill.id)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
+                className={`px-2.5 2xl:px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
                   isActive ? 'maha-pill-btn-active' : 'maha-pill-btn'
                 }`}
               >
@@ -221,9 +220,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </nav>
 
         {/* Right: Search Bar + Notification Bell + User Profile Pill */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Translucent Search Input */}
-          <div className="relative hidden md:block w-44 lg:w-56">
+          <div className="relative hidden md:block w-32 xl:w-36 2xl:w-48">
             <Search className="w-3.5 h-3.5 text-white/70 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"

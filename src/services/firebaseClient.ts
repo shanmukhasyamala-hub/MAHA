@@ -410,26 +410,37 @@ export async function submitPublicCongratsWish(
 
   try {
     const colRef = collection(db, 'users', cleanUid, 'incomingWishes');
-    const docRef = await addDoc(colRef, {
+    const docPayload = {
       senderName,
-      optionalMessage,
       milestoneTitle,
+      optionalMessage: optionalMessage || '',
       dayThemeKey,
       celebrationId,
       createdAt: new Date().toISOString(),
       read: false,
       spoken: false,
-    });
+    };
+    const docRef = await addDoc(colRef, docPayload);
     return { ok: true, wishId: docRef.id };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to send your wishes right now.';
-    if (msg.toLowerCase().includes('permission')) {
+    const fbErr = err as { code?: string; message?: string };
+    const errCode = fbErr?.code || 'unknown';
+    const errMessage = fbErr?.message || (err instanceof Error ? err.message : 'Unable to send your wishes right now.');
+    console.error('[MAHA /congrats] Firestore incomingWishes create failed:', {
+      code: errCode,
+      message: errMessage,
+      uid: cleanUid,
+    });
+    if (errCode.includes('permission-denied') || errMessage.toLowerCase().includes('permission')) {
       return {
         ok: false,
-        error: 'Wishes could not be delivered yet. Make sure updated Firestore rules are deployed for incomingWishes.',
+        error: `Could not deliver your wishes (${errCode}). Please publish the updated firestore.rules in Firebase Console and tap "Send Congratulations" to retry.`,
       };
     }
-    return { ok: false, error: msg };
+    return {
+      ok: false,
+      error: `Could not deliver your wishes (${errCode}): ${errMessage}. Please tap "Send Congratulations" to try again.`,
+    };
   }
 }
 

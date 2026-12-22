@@ -38,7 +38,7 @@ try {
   messaging.onBackgroundMessage((payload) => {
     const dayIdx = new Date().getDay();
     const title = payload.notification?.title || DAY_HEADERS[dayIdx] || 'MAHA Reminder';
-    const body = payload.notification?.body || 'Maha Amma, water thagu! (Target: 8 glasses today)';
+    const body = payload.notification?.body || 'Amma, water thagu! (Target: 8 glasses today)';
     self.registration.showNotification(title, {
       body,
       icon: payload.notification?.icon || DAY_ICONS[dayIdx] || '/pwa-192x192.png',
@@ -56,7 +56,7 @@ self.addEventListener('push', (event) => {
     const data = event.data.json();
     const dayIdx = new Date().getDay();
     const title = data.notification?.title || data.title || DAY_HEADERS[dayIdx] || 'MAHA';
-    const body = data.notification?.body || data.body || 'Maha Amma, water thagu!';
+    const body = data.notification?.body || data.body || 'Amma, water thagu!';
     event.waitUntil(
       self.registration.showNotification(title, {
         body,

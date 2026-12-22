@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Mic, Sparkles, X } from 'lucide-react';
 import { useMaha } from '../context/MahaContext';
 import { getTodayISO } from '../utils/healthLogic';
-import { buildAddressee } from '../utils/notificationEngine';
+import { buildAddressee, getProfileDisplayName } from '../utils/notificationEngine';
 
 /**
  * Floating bottom-right MAHA AI Companion widget.
@@ -30,13 +30,9 @@ export const FloatingCompanionBubble: React.FC = () => {
   const waterGoal = userData.profile.preferences.dailyWaterGoal || 8;
   const nextGlass = Math.min(waterGoal, waterGlasses + 1);
   const notifLang = userData.profile.notificationLanguage;
-  const notifName =
-    userData.profile.notificationName ||
-    userData.profile.nickname ||
-    userData.profile.name ||
-    'Maha';
+  const displayName = getProfileDisplayName(userData.profile);
   const prefixAmma = userData.profile.preferences.prefixAmma;
-  const addressee = buildAddressee(notifName, prefixAmma, notifLang);
+  const addressee = buildAddressee(displayName, prefixAmma, notifLang);
 
   const ordinal = (n: number) => {
     if (n === 1) return '1st';
@@ -49,7 +45,7 @@ export const FloatingCompanionBubble: React.FC = () => {
     notifLang === 'te'
       ? `"${addressee}, నీళ్లు తాగు! 💧 (${ordinal(nextGlass)} గ్లాసు సమయం)"`
       : notifLang === 'te-rom'
-        ? `"${notifName}, water thagu! 💧 (Time for your ${ordinal(nextGlass)} glass${prefixAmma ? ', Amma' : ''})"`
+        ? `"${addressee}, water thagu! 💧 (Time for your ${ordinal(nextGlass)} glass)"`
         : `"${addressee}, please drink water! 💧 (Time for your ${ordinal(nextGlass)} glass)"`;
 
   return (

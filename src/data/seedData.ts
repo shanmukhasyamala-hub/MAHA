@@ -19,7 +19,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   fontSize: 'medium',
   highContrast: false,
   reducedMotion: false,
-  prefixAmma: true,
+  prefixAmma: false,
   voiceNotifications: false,
   voiceRate: 1.0,
   dailyWaterGoal: 8,
@@ -28,7 +28,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   dailyCalorieGoal: 1850,
   monthlyBudget: 45000,
   shareHealthWithAI: false,
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-3.8-flash',
   weatherCity: 'Hyderabad',
   youtubeApiKey: '',
   dashboardWidgets: {
@@ -186,7 +186,7 @@ export function createSeedUserData(
   const fourDaysAgo = addDays(now, -4);
 
   const name = overrides?.name || 'Maha Lakshmi';
-  const nickname = overrides?.nickname || 'Maha';
+  const nickname = overrides?.nickname || (overrides?.name ? overrides.name.trim().split(' ')[0] : 'Amma');
 
   const profile: UserProfile = {
     uid: overrides?.uid || 'demo-maha-user',

@@ -11,6 +11,7 @@ import {
 import { useMaha } from '../context/MahaContext';
 import { buildCheerShareLinks, formatCheerSquadMessage } from '../utils/shaktiEngine';
 import { resolveDayThemeKey, sendAutomaticCelebrationEmails } from '../utils/celebrationEmail';
+import { getProfileDisplayName } from '../utils/notificationEngine';
 
 export const CelebrationModal: React.FC = () => {
   const {
@@ -30,9 +31,10 @@ export const CelebrationModal: React.FC = () => {
     if (!activeCelebration || !userData) return;
     setResendFeedback(null);
     const { profile } = userData;
+    const displayName = getProfileDisplayName(profile);
     const msg = formatCheerSquadMessage({
       language: profile.notificationLanguage,
-      name: profile.notificationName || profile.nickname || profile.name || 'Maha',
+      name: displayName,
       prefixAmma: profile.preferences.prefixAmma,
       achievement: activeCelebration.title,
       badgeName: activeCelebration.badgeName,
@@ -43,9 +45,10 @@ export const CelebrationModal: React.FC = () => {
 
   if (!activeCelebration || !userData) return null;
 
+  const displayName = getProfileDisplayName(userData.profile);
   const enabledSquad = (userData.celebrationContacts ?? []).filter((c) => c.enabled);
   const enabledWithEmails = enabledSquad.filter((c) => Boolean(c.email?.trim()));
-  const subject = `Celebrate with ${userData.profile.nickname || userData.profile.name} on MAHA!`;
+  const subject = `Celebrate with ${displayName} on MAHA!`;
 
   const handleSendResendEmails = async () => {
     setSendingResend(true);
@@ -53,11 +56,7 @@ export const CelebrationModal: React.FC = () => {
     const res = await sendAutomaticCelebrationEmails({
       userId: userData.profile.uid,
       contacts: enabledWithEmails,
-      memberName:
-        userData.profile.notificationName ||
-        userData.profile.nickname ||
-        userData.profile.name ||
-        'Maha',
+      memberName: displayName,
       milestoneTitle: activeCelebration.badgeName || activeCelebration.title,
       points: activeCelebration.totalPoints,
       dayThemeKey: resolveDayThemeKey(activeDeityTheme.dayIndex),

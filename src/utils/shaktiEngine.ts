@@ -296,7 +296,7 @@ export function buildEmergencyActionLinks(
   const digits = sanitizePhoneDigits(contact.phone);
   const waPhone = digits.length === 10 ? `91${digits}` : digits;
   const locPart = locationText?.trim() ? ` Location: ${locationText.trim()}.` : '';
-  const message = `SOS Alert from ${userName || 'Maha'} via MAHA App: Please call or reach out immediately.${locPart}`;
+  const message = `SOS Alert from ${userName?.trim() || 'Amma'} via MAHA App: Please call or reach out immediately.${locPart}`;
   const encoded = encodeURIComponent(message);
 
   return {
@@ -315,7 +315,7 @@ export function formatCheerSquadMessage(params: {
   badgeName?: string;
   totalPoints?: number;
 }): string {
-  const who = buildAddressee(params.name || 'Maha', params.prefixAmma, params.language);
+  const who = buildAddressee(params.name?.trim() || 'Amma', params.prefixAmma, params.language);
   const { achievement, badgeName, totalPoints } = params;
 
   if (params.language === 'te') {

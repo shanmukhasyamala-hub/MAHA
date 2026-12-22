@@ -274,7 +274,7 @@ export default async function handler(
   const memberName =
     typeof body.memberName === 'string' && body.memberName.trim()
       ? body.memberName.trim().slice(0, 80)
-      : 'Maha';
+      : 'Amma';
   const milestoneTitle =
     typeof body.milestoneTitle === 'string' && body.milestoneTitle.trim()
       ? body.milestoneTitle.trim().slice(0, 160)

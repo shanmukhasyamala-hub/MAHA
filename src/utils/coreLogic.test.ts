@@ -4,7 +4,9 @@ import { DEITY_THEMES, resolveActiveDeityTheme } from './deityThemes';
 import {
   formatDayThemedNotificationTitle,
   formatPersonalizedNotification,
+  getProfileDisplayName,
 } from './notificationEngine';
+import { selectFallbackFlashModel } from '../services/geminiService';
 import {
   buildGoogleCalendarUrl,
   buildICSContent,
@@ -71,11 +73,11 @@ test('Isolated Notification Language formats English, Telugu script, and Roman T
 
   const romTeluguAmma = formatPersonalizedNotification({
     language: 'te-rom',
-    name: 'Maha',
+    name: 'Lakshmi',
     prefixAmma: true,
     category: 'water',
   });
-  assert.equal(romTeluguAmma, 'Maha Amma, water thagu! (Target: 8 glasses today)');
+  assert.equal(romTeluguAmma, 'Lakshmi Amma, water thagu! (Target: 8 glasses today)');
 
   const medRom = formatPersonalizedNotification({
     language: 'te-rom',
@@ -202,25 +204,25 @@ test('Tiered Emergency Contacts enforces Contact 1 primary and builds 1-tap Call
 test('Family Cheer Squad formats isolated Notification Language messages and 1-tap share links', () => {
   const en = formatCheerSquadMessage({
     language: 'en',
-    name: 'Maha',
+    name: 'Shanmukha',
     prefixAmma: true,
     achievement: 'Jala Lakshmi',
     badgeName: 'Jala Lakshmi',
     totalPoints: 255,
   });
-  assert.match(en, /Maha Amma/);
+  assert.match(en, /Shanmukha Amma/);
   assert.match(en, /Jala Lakshmi/);
   assert.match(en, /255 Shakti Points/);
 
   const teRom = formatCheerSquadMessage({
     language: 'te-rom',
-    name: 'Maha',
+    name: 'Shanmukha',
     prefixAmma: true,
     achievement: 'Jala Lakshmi',
     badgeName: 'Jala Lakshmi',
     totalPoints: 255,
   });
-  assert.match(teRom, /Maha Amma/);
+  assert.match(teRom, /Shanmukha Amma/);
   assert.match(teRom, /Shakti Points reach ayyaru/);
 
   const teScript = formatCheerSquadMessage({
@@ -295,7 +297,7 @@ test('Resend 7-day deity celebration email HTML renders all 7 days, CTA link, an
     notificationLanguage: 'te-rom',
     milestoneTitle: 'Jala Lakshmi Badge',
     dayThemeKey: 'friday',
-    memberName: 'Maha Amma',
+    memberName: 'Shanmukha',
     points: 255,
   });
   assert.match(replyUrl, /^https:\/\/maha-companion\.vercel\.app\/congrats\?/);
@@ -304,7 +306,7 @@ test('Resend 7-day deity celebration email HTML renders all 7 days, CTA link, an
   assert.match(replyUrl, /day=friday/);
 
   const email = buildCelebrationEmailHtml({
-    memberName: 'Maha <script>alert(1)</script>',
+    memberName: 'Shanmukha <script>alert(1)</script>',
     milestoneTitle: 'Jala Lakshmi & 250 Shakti',
     points: 255,
     dayThemeKey: 'friday',
@@ -314,9 +316,46 @@ test('Resend 7-day deity celebration email HTML renders all 7 days, CTA link, an
   assert.match(email.subject, /Shakti/i);
   assert.match(email.html, /Sri Mahalakshmi Namostute/);
   assert.match(email.html, /Shukravaram/);
-  assert.match(email.html, /Congratulate Maha &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(email.html, /Congratulate Shanmukha &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(email.html, /<script>alert\(1\)<\/script>/);
   assert.match(email.html, /255 Shakti Points/);
 });
+
+test('getProfileDisplayName resolves saved nickname first, then full name, then Amma fallback', () => {
+  assert.equal(
+    getProfileDisplayName({ nickname: '  Shanmukha  ', fullName: 'Shanmukha Rao', name: 'Ignored' }),
+    'Shanmukha'
+  );
+  assert.equal(
+    getProfileDisplayName({ nickname: '   ', fullName: 'Padmavathi Devi', name: 'Ignored' }),
+    'Padmavathi Devi'
+  );
+  assert.equal(
+    getProfileDisplayName({ nickname: '', name: 'Lakshmi' }),
+    'Lakshmi'
+  );
+  assert.equal(getProfileDisplayName({ nickname: '  ', name: '' }), 'Amma');
+  assert.equal(getProfileDisplayName(null), 'Amma');
+});
+
+test('selectFallbackFlashModel chooses first available generateContent flash model excluding failed primary', () => {
+  const chosen = selectFallbackFlashModel(
+    [
+      { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-pro-vision', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-flash-embed', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent', 'countTokens'] },
+    ],
+    'gemini-3.8-flash'
+  );
+  assert.equal(chosen, 'gemini-flash-latest');
+
+  const none = selectFallbackFlashModel(
+    [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }],
+    'gemini-3.8-flash'
+  );
+  assert.equal(none, null);
+});
+
 
 

@@ -66,7 +66,7 @@ export const OnboardingWizard: React.FC = () => {
   const computedAge = calculateAge(dob);
   const previewNotification = formatPersonalizedNotification({
     language: notifLang,
-    name: nickname || name.split(' ')[0] || 'Maha',
+    name: nickname.trim() || name.trim().split(' ')[0] || 'Amma',
     prefixAmma,
     category: 'water',
   });
@@ -117,8 +117,8 @@ export const OnboardingWizard: React.FC = () => {
     const primary = cleanedContacts[0];
     updateProfile({
       name: name.trim() || profile.name,
-      nickname: nickname.trim() || name.trim().split(' ')[0] || 'Maha',
-      notificationName: nickname.trim() || name.trim().split(' ')[0] || 'Maha',
+      nickname: nickname.trim() || name.trim().split(' ')[0] || 'Amma',
+      notificationName: nickname.trim() || name.trim().split(' ')[0] || 'Amma',
       dateOfBirth: dob,
       preferredLanguage: appLang,
       notificationLanguage: notifLang,

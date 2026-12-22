@@ -37,7 +37,7 @@ import type {
 } from '../types/maha';
 import { DEITY_THEMES, DEITY_WEEK_ORDER } from '../utils/deityThemes';
 import { calculateAge } from '../utils/healthLogic';
-import { formatPersonalizedNotification } from '../utils/notificationEngine';
+import { formatPersonalizedNotification, getProfileDisplayName } from '../utils/notificationEngine';
 import { getFirebaseEnvStatus } from '../utils/storageEngine';
 import { DeityMotifIcon } from '../components/DeityMotifIcon';
 import { ShaktiBadgesSection } from '../components/ShaktiBadgesSection';
@@ -116,7 +116,7 @@ export const SettingsModule: React.FC = () => {
   const prefs = profile.preferences;
   const displayedAge = calculateAge(isEditingProfile ? draftDob : profile.dateOfBirth);
 
-  const notifName = profile.notificationName || profile.nickname || profile.name;
+  const notifName = getProfileDisplayName(profile);
   const waterPreview = formatPersonalizedNotification({
     language: profile.notificationLanguage,
     name: notifName,
@@ -234,6 +234,7 @@ export const SettingsModule: React.FC = () => {
       {
         name: cleanedName,
         nickname: cleanedNick,
+        notificationName: cleanedNick,
         dateOfBirth: draftDob,
         dietaryPreference: draftDiet,
         allergies: cleanedAllergies,
@@ -573,9 +574,9 @@ export const SettingsModule: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {[
-                { id: 'en' as NotificationLanguage, label: 'English', sample: 'Maha, please drink water!' },
-                { id: 'te' as NotificationLanguage, label: 'తెలుగు (Telugu Script)', sample: 'మహా, నీళ్లు తాగు!' },
-                { id: 'te-rom' as NotificationLanguage, label: 'Roman Telugu', sample: 'Maha, water thagu!' },
+                { id: 'en' as NotificationLanguage, label: 'English', sample: `${notifName}, please drink water!` },
+                { id: 'te' as NotificationLanguage, label: 'తెలుగు (Telugu Script)', sample: `${notifName}, నీళ్లు తాగు!` },
+                { id: 'te-rom' as NotificationLanguage, label: 'Roman Telugu', sample: `${notifName}, water thagu!` },
               ].map((opt) => (
                 <button
                   key={opt.id}
@@ -601,9 +602,11 @@ export const SettingsModule: React.FC = () => {
                 <input
                   id="notif-name"
                   type="text"
-                  value={profile.notificationName}
-                  onChange={(e) => updateProfile({ notificationName: e.target.value })}
-                  placeholder="e.g. Maha"
+                  value={profile.nickname || profile.notificationName}
+                  onChange={(e) =>
+                    updateProfile({ nickname: e.target.value, notificationName: e.target.value })
+                  }
+                  placeholder="e.g. Shanmukha"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm"
                 />
               </div>

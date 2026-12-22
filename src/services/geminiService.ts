@@ -1,7 +1,7 @@
 import type { HealthReportParameter, MahaUserData, PendingAIAction } from '../types/maha';
+import { getProfileDisplayName } from '../utils/notificationEngine';
 
-const GEMINI_PRIMARY_MODEL = 'gemini-2.5-flash';
-const GEMINI_FALLBACK_MODEL = 'gemini-2.0-flash';
+export const GEMINI_PRIMARY_MODEL = 'gemini-3.8-flash';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 export const MISSING_KEY_ERROR =
@@ -27,6 +27,15 @@ interface GeminiGenerateResponse {
     message?: string;
     status?: string;
   };
+}
+
+interface GeminiModelListItem {
+  name?: string;
+  supportedGenerationMethods?: string[];
+}
+
+interface GeminiModelListResponse {
+  models?: GeminiModelListItem[];
 }
 
 const MAHA_FUNCTION_DECLARATIONS = [
@@ -184,6 +193,44 @@ function normalizeGeminiApiError(status: number, message?: string): string {
   return message?.trim() || CONNECTION_ERROR_MESSAGE;
 }
 
+/**
+ * Pure selector for dynamic fallback: filters Google's `/v1beta/models` list for
+ * models supporting `generateContent` whose name contains `"flash"`.
+ */
+export function selectFallbackFlashModel(
+  models: GeminiModelListItem[],
+  excludeModel = GEMINI_PRIMARY_MODEL
+): string | null {
+  const excludeLower = excludeModel.toLowerCase();
+  const candidates = (models || [])
+    .filter(
+      (m) =>
+        typeof m?.name === 'string' &&
+        m.name.toLowerCase().includes('flash') &&
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent')
+    )
+    .map((m) => m.name!.replace(/^models\//i, '').trim())
+    .filter((id) => Boolean(id) && id.toLowerCase() !== excludeLower);
+
+  return candidates[0] ?? null;
+}
+
+async function discoverAvailableFlashModel(
+  trimmedKey: string,
+  excludeModel = GEMINI_PRIMARY_MODEL
+): Promise<string | null> {
+  try {
+    const listUrl = `${GEMINI_BASE_URL}?key=${encodeURIComponent(trimmedKey)}`;
+    const res = await fetch(listUrl, { method: 'GET' });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => ({}))) as GeminiModelListResponse;
+    return selectFallbackFlashModel(json.models ?? [], excludeModel);
+  } catch {
+    return null;
+  }
+}
+
 async function callGeminiDirect(
   apiKey: string,
   payload: Record<string, unknown>
@@ -194,7 +241,7 @@ async function callGeminiDirect(
   }
 
   const invokeModel = async (model: string) => {
-    const endpoint = `${GEMINI_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+    const endpoint = `${GEMINI_BASE_URL}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -206,13 +253,17 @@ async function callGeminiDirect(
 
   let attempt = await invokeModel(GEMINI_PRIMARY_MODEL);
   const errMsgLower = (attempt.json?.error?.message || '').toLowerCase();
-  const isModelNotFound =
+  const isModelUnavailable =
     attempt.res.status === 404 ||
     errMsgLower.includes('not found') ||
+    errMsgLower.includes('no longer available') ||
     errMsgLower.includes('is not supported');
 
-  if (!attempt.res.ok && isModelNotFound) {
-    attempt = await invokeModel(GEMINI_FALLBACK_MODEL);
+  if (!attempt.res.ok && isModelUnavailable) {
+    const fallbackModel = await discoverAvailableFlashModel(trimmedKey, GEMINI_PRIMARY_MODEL);
+    if (fallbackModel) {
+      attempt = await invokeModel(fallbackModel);
+    }
   }
 
   if (!attempt.res.ok) {
@@ -272,6 +323,7 @@ function extractJsonObject(raw: string): Record<string, unknown> {
 
 function buildCompactContext(userData: MahaUserData): string {
   const { profile, medicines, appointments, tasks, sankalps } = userData;
+  const displayName = getProfileDisplayName(profile);
   const activeMeds = medicines
     .filter((m) => m.status === 'active')
     .map((m) => `${m.name} (${m.dosage}, ${m.remainingQuantity} left)`)
@@ -288,7 +340,7 @@ function buildCompactContext(userData: MahaUserData): string {
     .join('; ');
 
   const lines = [
-    `User: ${profile.nickname || profile.name} (DOB: ${profile.dateOfBirth}, Diet: ${profile.dietaryPreference}).`,
+    `User Preferred Name: ${displayName} (Full Name: ${profile.name || displayName}, DOB: ${profile.dateOfBirth}, Diet: ${profile.dietaryPreference}).`,
     `Pending tasks: ${pendingTasks || 'None'}.`,
     `Active Sankalps: ${sankalps.filter((s) => s.status === 'pending').map((s) => s.title).join('; ') || 'None'}.`,
     `Today's date: ${new Date().toISOString().slice(0, 10)}.`,
@@ -376,7 +428,9 @@ export async function sendMahaAIChat(params: {
     text: params.userText.trim() || 'Please review this attachment and help me summarize it clearly.',
   });
 
+  const displayName = getProfileDisplayName(params.userData.profile);
   const systemInstruction = `You are MAHA — a warm, dignified, culturally attentive personal AI life companion for Indian mothers, parents, and families ("Making Every Day Easier, Healthier & Happier").
+Always address the user warmly by their saved nickname/name: "${displayName}".
 You fluently understand and respond naturally in English, Telugu (తెలుగు), Roman Telugu (Tenglish), and mixed Telugu-English, matching whichever language or script the user speaks or writes in.
 STRICT MEDICAL & SAFETY RULES:
 - Never diagnose diseases, prescribe medicines, or change prescribed dosages.

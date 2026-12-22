@@ -25,7 +25,7 @@ import { useMaha } from '../context/MahaContext';
 import { useVoiceAssistant } from '../hooks/useVoice';
 import type { DashboardWidgetPrefs, ModuleId } from '../types/maha';
 import { computeMedicineAlerts, getTodayISO } from '../utils/healthLogic';
-import { formatPersonalizedNotification } from '../utils/notificationEngine';
+import { formatPersonalizedNotification, getProfileDisplayName } from '../utils/notificationEngine';
 import { getBadgeProgress, SHAKTI_BADGES, SHAKTI_MILESTONES } from '../utils/shaktiEngine';
 
 interface WeatherState {
@@ -216,9 +216,7 @@ export const MyHomeModule: React.FC = () => {
   const widgets = profile.preferences.dashboardWidgets;
   const hour = new Date().getHours();
   const timeGreeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const displayName = profile.preferences.prefixAmma
-    ? `${profile.nickname || profile.name} Amma`
-    : profile.nickname || profile.name;
+  const displayName = getProfileDisplayName(profile);
 
   const shortDate = new Date().toLocaleDateString('en-US', {
     weekday: 'long',
@@ -244,7 +242,7 @@ export const MyHomeModule: React.FC = () => {
   const waterMl = stats.waterGlasses * 250;
   const waterReminderText = formatPersonalizedNotification({
     language: profile.notificationLanguage,
-    name: profile.notificationName || profile.nickname || profile.name || 'Maha',
+    name: displayName,
     prefixAmma: profile.preferences.prefixAmma,
     category: 'water',
     params: { targetGlasses: waterGoal },

@@ -14,6 +14,7 @@ import {
 import { useMaha } from '../context/MahaContext';
 import type { EmergencyContact } from '../types/maha';
 import { buildEmergencyActionLinks, validateEmergencyContacts } from '../utils/shaktiEngine';
+import { getProfileDisplayName } from '../utils/notificationEngine';
 
 interface EmergencySosDrawerProps {
   open: boolean;
@@ -59,7 +60,7 @@ export const EmergencySosDrawer: React.FC<EmergencySosDrawerProps> = ({ open, on
 
   if (!open || !userData) return null;
 
-  const userName = userData.profile.name || userData.profile.nickname || 'Maha';
+  const userName = getProfileDisplayName(userData.profile);
 
   const handleRequestClose = () => {
     if (!hasValidPrimary) {

@@ -132,8 +132,8 @@ export function registerLocalAccount(params: {
   const record: LocalAccountRecord = {
     uid,
     email,
-    name: params.name.trim() || 'Maha User',
-    nickname: params.nickname.trim() || params.name.trim().split(' ')[0] || 'Maha',
+    name: params.name.trim() || 'Amma',
+    nickname: params.nickname.trim() || params.name.trim().split(' ')[0] || 'Amma',
     passwordHash: simpleHash(params.password),
     createdAt: new Date().toISOString(),
   };

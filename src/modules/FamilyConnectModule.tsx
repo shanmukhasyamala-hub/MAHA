@@ -18,6 +18,7 @@ import {
 import { useMaha } from '../context/MahaContext';
 import type { EmergencyContact } from '../types/maha';
 import { buildEmergencyActionLinks } from '../utils/shaktiEngine';
+import { getProfileDisplayName } from '../utils/notificationEngine';
 import { ShaktiBadgesSection } from '../components/ShaktiBadgesSection';
 
 type FamilyTab = 'emergency' | 'cheer' | 'shakti' | 'directory';
@@ -75,7 +76,7 @@ export const FamilyConnectModule: React.FC = () => {
 
   if (!userData) return null;
 
-  const userName = userData.profile.name || userData.profile.nickname || 'Maha';
+  const userName = getProfileDisplayName(userData.profile);
   const savedSos = userData.emergencyContacts;
   const cheerContacts = userData.celebrationContacts ?? [];
 

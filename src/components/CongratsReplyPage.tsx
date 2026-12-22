@@ -28,7 +28,7 @@ export const CongratsReplyPage: React.FC = () => {
   const uid = params.get('uid') || '';
   const celebrationId = params.get('celebrationId') || '';
   const initialSender = params.get('from') || '';
-  const memberName = params.get('member') || 'Maha Amma';
+  const memberName = params.get('member')?.trim() || 'Amma';
   const milestoneTitle = params.get('milestone') || 'Shakti Points Milestone';
   const points = Number(params.get('points')) || 0;
   const notificationLang = parseNotificationLang(params.get('lang'));

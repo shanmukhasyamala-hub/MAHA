@@ -44,6 +44,7 @@ import { getUIStrings, type UIStrings } from '../utils/i18n';
 import {
   formatDayThemedNotificationTitle,
   formatPersonalizedNotification,
+  getProfileDisplayName,
   getSpeechLocaleForNotification,
 } from '../utils/notificationEngine';
 import {
@@ -330,7 +331,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const defaultName =
         fbUser.displayName ||
         fbUser.email?.split('@')[0] ||
-        (fbUser.phoneNumber ? 'Maha' : 'Maha');
+        'Amma';
       const resolved = normalizeUserData(
         remote ||
           localCached ||
@@ -512,8 +513,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const uid = prev.profile.uid;
       const isCloud = isCloudUser;
       const contacts = prev.celebrationContacts ?? [];
-      const memberName =
-        prev.profile.notificationName || prev.profile.nickname || prev.profile.name || 'Maha';
+      const memberName = getProfileDisplayName(prev.profile);
       const notificationLanguage = prev.profile.notificationLanguage || 'te-rom';
       const dayThemeKey = resolveDayThemeKey(activeDeityTheme.dayIndex);
 
@@ -714,8 +714,8 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         local ||
         createSeedUserData({
           uid,
-          name: fbRes.user.displayName || 'Maha',
-          nickname: (fbRes.user.displayName || 'Maha').split(' ')[0],
+          name: fbRes.user.displayName || 'Amma',
+          nickname: (fbRes.user.displayName || 'Amma').split(' ')[0],
           email: fbRes.user.email || '',
           onboardingComplete: !isNewUser,
         })
@@ -763,8 +763,8 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         local ||
         createSeedUserData({
           uid,
-          name: res.user.displayName || 'Maha',
-          nickname: (res.user.displayName || 'Maha').split(' ')[0],
+          name: res.user.displayName || 'Amma',
+          nickname: (res.user.displayName || 'Amma').split(' ')[0],
           email: res.user.phoneNumber || res.user.email || '',
           onboardingComplete: !isNewUser,
         })
@@ -1012,11 +1012,18 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let nextSnapshot: MahaUserData | null = null;
       setUserData((prev) => {
         if (!prev) return prev;
+        const syncedNotificationName =
+          profilePatch.notificationName !== undefined
+            ? profilePatch.notificationName
+            : profilePatch.nickname !== undefined
+              ? profilePatch.nickname
+              : prev.profile.notificationName;
         const next: MahaUserData = {
           ...prev,
           profile: {
             ...prev.profile,
             ...profilePatch,
+            notificationName: syncedNotificationName,
             preferences: {
               ...prev.profile.preferences,
               ...(preferencesPatch ?? {}),
@@ -1046,8 +1053,8 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ): string => {
       const profile = userData?.profile;
       const lang = profile?.notificationLanguage ?? 'te-rom';
-      const notifName = profile?.notificationName || profile?.nickname || profile?.name || 'Maha';
-      const prefixAmma = profile?.preferences.prefixAmma ?? true;
+      const notifName = getProfileDisplayName(profile);
+      const prefixAmma = profile?.preferences.prefixAmma ?? false;
       const targetGlasses = profile?.preferences.dailyWaterGoal ?? 8;
       const dayTitle = formatDayThemedNotificationTitle(activeDeityTheme);
 

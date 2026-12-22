@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { Bell, Check, Clock, Volume2, X } from 'lucide-react';
 import { useMaha } from '../context/MahaContext';
 import {
+  buildAddressee,
   formatPersonalizedNotification,
+  getProfileDisplayName,
   getSpeechLocaleForNotification,
 } from '../utils/notificationEngine';
 
@@ -30,7 +32,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ open, on
 
   const { profile, notifications } = userData;
   const notifLang = profile.notificationLanguage;
-  const notifName = profile.notificationName || profile.nickname || profile.name;
+  const notifName = getProfileDisplayName(profile);
   const prefixAmma = profile.preferences.prefixAmma;
 
   const visible = notifications.filter((n) => (filter === 'active' ? !n.completed : n.completed));
@@ -65,7 +67,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ open, on
           <div>
             <h2 className="font-display text-lg font-semibold">Smart Notification Centre</h2>
             <p className="text-xs text-[var(--maha-text-muted)]">
-              Language: {langLabel} · Addressed as {prefixAmma ? `Amma ${notifName}` : notifName}
+              Language: {langLabel} · Addressed as {buildAddressee(notifName, prefixAmma, notifLang)}
             </p>
           </div>
           <button

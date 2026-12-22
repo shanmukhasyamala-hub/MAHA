@@ -10,11 +10,26 @@ export interface NotificationFormatOptions {
 }
 
 /**
- * Formats the display addressee cleanly using the user's registered notification name
+ * Resolves the user's dynamic display name strictly from saved Nickname first,
+ * then Full Name, falling back to 'Amma' (never hardcoded to a specific person).
+ */
+export function getProfileDisplayName(
+  profile?: { nickname?: string; name?: string; fullName?: string } | null
+): string {
+  return (
+    profile?.nickname?.trim() ||
+    profile?.fullName?.trim() ||
+    profile?.name?.trim() ||
+    'Amma'
+  );
+}
+
+/**
+ * Formats the display addressee cleanly using the user's dynamic display name
  * and optional "Amma" honorific. Completely independent of App UI language.
  */
 export function buildAddressee(name: string, prefixAmma: boolean, language: NotificationLanguage): string {
-  const cleanName = (name || 'Maha').trim();
+  const cleanName = (name || 'Amma').trim();
   if (!prefixAmma) return cleanName;
   if (language === 'te') {
     return cleanName.includes('అమ్మ') ? cleanName : `${cleanName} అమ్మ`;
