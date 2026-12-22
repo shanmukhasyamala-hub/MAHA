@@ -646,16 +646,22 @@ export const SettingsModule: React.FC = () => {
                   />
                   <span>Call me &ldquo;Amma&rdquo; (e.g. {notifName} Amma, water thagu!)</span>
                 </label>
-                <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <label className="flex items-start gap-2 text-xs font-medium cursor-pointer">
                   <input
                     type="checkbox"
+                    data-testid="read-aloud-toggle"
                     checked={prefs.voiceNotifications}
                     onChange={(e) => updatePreferences({ voiceNotifications: e.target.checked })}
-                    className="accent-[var(--deity-accent)]"
+                    className="accent-[var(--deity-accent)] mt-0.5"
                   />
-                  <span className="inline-flex items-center gap-1">
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>Speak notifications aloud (Voice Reminder)</span>
+                  <span className="leading-snug">
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <Volume2 className="w-3.5 h-3.5 text-[var(--deity-accent)]" />
+                      <span>Read Notifications Aloud</span>
+                    </span>
+                    <span className="block text-[11px] text-[var(--maha-text-muted)]">
+                      Automatically speaks incoming family wishes and reminders out loud (toggle anytime).
+                    </span>
                   </span>
                 </label>
               </div>

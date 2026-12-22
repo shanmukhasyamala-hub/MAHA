@@ -3,6 +3,7 @@ import type {
   DayOfWeekIndex,
   NotificationLanguage,
 } from '../types/maha';
+import type { DeityTheme } from './deityThemes';
 
 const DAY_INDEX_TO_KEY: Record<DayOfWeekIndex, string> = {
   0: 'sunday',
@@ -98,6 +99,62 @@ export function buildCongratsReplyUrl(params: {
 const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /**
+ * Formats an incoming family wish for spoken Web Speech API readout.
+ */
+export function formatSpokenWishText(params: {
+  senderName: string;
+  optionalMessage?: string;
+  milestoneTitle?: string;
+  language: NotificationLanguage;
+}): string {
+  const sender = (params.senderName || 'Family').trim();
+  const extra = (params.optionalMessage || '').trim();
+  if (params.language === 'en') {
+    const body = extra || `Congratulations on ${params.milestoneTitle || 'your milestone'}!`;
+    return `New message from ${sender}: ${body}`;
+  }
+  return formatIncomingWishNotification({
+    senderName: sender,
+    optionalMessage: extra,
+    language: params.language,
+  });
+}
+
+export interface ActiveEmailThemePayload {
+  themeName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  backgroundColor: string;
+  textColor: string;
+  accentColor: string;
+  goldBorder: string;
+  blessingHeader: string;
+  deityName: string;
+}
+
+/**
+ * Extracts active MAHA theme colors & branding so Gmail celebration emails
+ * match the user's current theme dynamically.
+ */
+export function buildEmailThemePayload(
+  theme: DeityTheme,
+  darkMode = false
+): ActiveEmailThemePayload {
+  const palette = darkMode ? theme.dark : theme.light;
+  return {
+    themeName: `${theme.deityName} • ${theme.englishDay} (${theme.teluguDay})`,
+    primaryColor: palette.heroFrom,
+    secondaryColor: palette.heroTo,
+    backgroundColor: theme.light.tintBg,
+    textColor: '#231815',
+    accentColor: palette.accent,
+    goldBorder: palette.goldAccent,
+    blessingHeader: `${theme.greeting} • ${theme.teluguDay}`,
+    deityName: theme.deityName,
+  };
+}
+
+/**
  * Collects ALL valid email addresses from saved cheer contacts (deduplicated, trimmed, non-empty).
  */
 export function collectCheerRecipientEmails(
@@ -131,6 +188,8 @@ export async function sendAutomaticCelebrationEmails(params: {
   dayThemeKey: string;
   notificationLanguage: NotificationLanguage;
   cheerDocId: string;
+  replyTo?: string;
+  theme?: ActiveEmailThemePayload;
 }): Promise<{
   ok: boolean;
   sent: string[];
@@ -160,6 +219,18 @@ export async function sendAutomaticCelebrationEmails(params: {
         dayThemeKey: params.dayThemeKey,
         notificationLanguage: params.notificationLanguage,
         cheerDocId: params.cheerDocId,
+        replyTo: params.replyTo,
+        theme: params.theme,
+        ...(params.theme
+          ? {
+              themeName: params.theme.themeName,
+              primaryColor: params.theme.primaryColor,
+              secondaryColor: params.theme.secondaryColor,
+              backgroundColor: params.theme.backgroundColor,
+              textColor: params.theme.textColor,
+              accentColor: params.theme.accentColor,
+            }
+          : {}),
       }),
     });
     const json = (await res.json().catch(() => ({}))) as {

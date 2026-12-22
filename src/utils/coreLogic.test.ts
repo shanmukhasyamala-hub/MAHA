@@ -33,12 +33,18 @@ import {
 } from './shaktiEngine';
 import {
   buildCongratsReplyUrl,
+  buildEmailThemePayload,
   collectCheerRecipientEmails,
   formatIncomingWishNotification,
+  formatSpokenWishText,
   parseDayThemeKey,
   resolveDayThemeKey,
 } from './celebrationEmail';
-import { buildCelebrationEmailHtml, resolveEmailTheme } from '../../api/send-celebration-email';
+import {
+  buildCelebrationEmailHtml,
+  resolveEmailTheme,
+  sanitizeCssColor,
+} from '../../api/send-celebration-email';
 import { isInvalidFcmTokenError, sanitizePushLink } from '../../api/send-push';
 
 test('7-day automatic deity theme cycle maps all 7 days and notification headers accurately', () => {
@@ -288,7 +294,7 @@ test('Incoming family congratulations format strictly in Roman Telugu, Telugu Sc
   );
 });
 
-test('Resend 7-day deity celebration email HTML renders all 7 days, CTA link, and escapes unsafe markup', () => {
+test('Gmail celebration email HTML renders active theme colors, Reply CTA, sanitizes CSS colors, and escapes unsafe markup', () => {
   const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   for (const day of days) {
     const th = resolveEmailTheme(day);
@@ -296,6 +302,14 @@ test('Resend 7-day deity celebration email HTML renders all 7 days, CTA link, an
     assert.ok(th.blessingHeader.length > 0);
     assert.equal(resolveDayThemeKey(parseDayThemeKey(day)), day);
   }
+
+  assert.equal(sanitizeCssColor('#7A102F', '#000000'), '#7A102F');
+  assert.equal(sanitizeCssColor('rgb(200, 30, 80)', '#000000'), 'rgb(200, 30, 80)');
+  assert.equal(sanitizeCssColor('#fff; background:url(javascript:alert(1))', '#123456'), '#123456');
+
+  const fridayTheme = buildEmailThemePayload(DEITY_THEMES[5], false);
+  assert.match(fridayTheme.themeName, /Lakshmi/i);
+  assert.match(fridayTheme.primaryColor, /^#/);
 
   const replyUrl = buildCongratsReplyUrl({
     appUrl: 'https://maha-companion.vercel.app/',
@@ -320,13 +334,42 @@ test('Resend 7-day deity celebration email HTML renders all 7 days, CTA link, an
     dayThemeKey: 'friday',
     notificationLanguage: 'te-rom',
     congratsUrl: replyUrl,
+    theme: {
+      ...fridayTheme,
+      primaryColor: '#5B1B3A',
+      secondaryColor: '#9E2A5C',
+      accentColor: '#C81E50',
+      themeName: 'Custom Royal Friday',
+    },
   });
   assert.match(email.subject, /Shakti/i);
   assert.match(email.html, /Sri Mahalakshmi Namostute/);
-  assert.match(email.html, /Shukravaram/);
-  assert.match(email.html, /Congratulate Shanmukha &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(email.html, /Custom Royal Friday/);
+  assert.match(email.html, /#5B1B3A/);
+  assert.match(email.html, /#C81E50/);
+  assert.match(
+    email.html,
+    /Congratulate Shanmukha &lt;script&gt;alert\(1\)&lt;\/script&gt; &bull; Send a Reply/
+  );
   assert.doesNotMatch(email.html, /<script>alert\(1\)<\/script>/);
   assert.match(email.html, /255 Shakti Points/);
+
+  assert.equal(
+    formatSpokenWishText({
+      senderName: 'Chintalli',
+      optionalMessage: 'Proud of you!',
+      language: 'en',
+    }),
+    'New message from Chintalli: Proud of you!'
+  );
+  assert.equal(
+    formatSpokenWishText({
+      senderName: 'Chintalli',
+      optionalMessage: 'Super Amma!',
+      language: 'te-rom',
+    }),
+    'Chintalli niku congrats cheppindhi! Super Amma!'
+  );
 });
 
 test('getProfileDisplayName resolves saved nickname first, then full name, then Amma fallback', () => {

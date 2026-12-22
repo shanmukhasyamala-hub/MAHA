@@ -20,7 +20,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   highContrast: false,
   reducedMotion: false,
   prefixAmma: false,
-  voiceNotifications: false,
+  voiceNotifications: true,
   voiceRate: 1.0,
   dailyWaterGoal: 8,
   dailyStepGoal: 7000,

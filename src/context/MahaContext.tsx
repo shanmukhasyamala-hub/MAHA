@@ -91,7 +91,9 @@ import {
   type PushNotificationMode,
 } from '../services/firebaseClient';
 import {
+  buildEmailThemePayload,
   formatIncomingWishNotification,
+  formatSpokenWishText,
   resolveDayThemeKey,
   sendAutomaticCelebrationEmails,
 } from '../utils/celebrationEmail';
@@ -103,6 +105,7 @@ export interface ToastNotice {
   message: string;
   tone?: 'accent' | 'success' | 'warning';
   avatarUrl?: string;
+  spokenText?: string;
 }
 
 interface MahaContextValue {
@@ -119,7 +122,15 @@ interface MahaContextValue {
   removeGeminiKey: () => void;
   toasts: ToastNotice[];
   dismissToast: (id: string) => void;
-  pushToast: (title: string, message: string, tone?: ToastNotice['tone'], avatarUrl?: string) => void;
+  pushToast: (
+    title: string,
+    message: string,
+    tone?: ToastNotice['tone'],
+    avatarUrl?: string,
+    spokenText?: string,
+    durationMs?: number
+  ) => void;
+  speakTextAloud: (text: string, langOverride?: UserProfile['notificationLanguage']) => void;
   // Auth (Firebase Auth + Local Demo Fallback)
   isCloudUser: boolean;
   signInDemo: () => void;
@@ -263,8 +274,20 @@ function normalizeUserData(raw: MahaUserData): MahaUserData {
       }
     : createDefaultAchievements();
 
+  const normalizedProfile: UserProfile = {
+    ...raw.profile,
+    preferences: {
+      ...raw.profile.preferences,
+      voiceNotifications:
+        typeof raw.profile?.preferences?.voiceNotifications === 'boolean'
+          ? raw.profile.preferences.voiceNotifications
+          : true,
+    },
+  };
+
   return {
     ...raw,
+    profile: normalizedProfile,
     emergencyContacts,
     celebrationContacts,
     achievements,
@@ -305,18 +328,49 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [activeCelebration, setActiveCelebration] = useState<CelebrationModalPayload | null>(null);
   const phoneConfirmationRef = useRef<ConfirmationResult | null>(null);
   const handledWishIdsRef = useRef<Set<string>>(new Set());
+  const voicePrefsRef = useRef<{
+    enabled: boolean;
+    lang: UserProfile['notificationLanguage'];
+    rate: number;
+  }>({
+    enabled: userData?.profile.preferences.voiceNotifications ?? true,
+    lang: userData?.profile.notificationLanguage ?? 'te-rom',
+    rate: userData?.profile.preferences.voiceRate ?? 1.0,
+  });
+
+  useEffect(() => {
+    voicePrefsRef.current = {
+      enabled: userData?.profile.preferences.voiceNotifications ?? true,
+      lang: userData?.profile.notificationLanguage ?? 'te-rom',
+      rate: userData?.profile.preferences.voiceRate ?? 1.0,
+    };
+  }, [
+    userData?.profile.notificationLanguage,
+    userData?.profile.preferences.voiceNotifications,
+    userData?.profile.preferences.voiceRate,
+  ]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const pushToast = useCallback(
-    (title: string, message: string, tone: ToastNotice['tone'] = 'accent', avatarUrl?: string) => {
+    (
+      title: string,
+      message: string,
+      tone: ToastNotice['tone'] = 'accent',
+      avatarUrl?: string,
+      spokenText?: string,
+      durationMs = 5800
+    ) => {
       const id = makeId('toast');
-      setToasts((prev) => [...prev.slice(-2), { id, title, message, tone, avatarUrl }]);
+      setToasts((prev) => [
+        ...prev.slice(-2),
+        { id, title, message, tone, avatarUrl, spokenText: spokenText || `${title}. ${message}` },
+      ]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 5200);
+      }, durationMs);
     },
     []
   );
@@ -365,16 +419,59 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsub();
   }, []);
 
-  // Listen for foreground FCM push notifications
+  // Helper to speak text with best available Telugu / Indian English voice
+  const speakWishAloud = useCallback(
+    (text: string, lang: UserProfile['notificationLanguage'], rate = 1.0) => {
+      const cleaned = (text || '').trim();
+      if (!cleaned || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(cleaned);
+        const targetLocale = getSpeechLocaleForNotification(lang);
+        utt.lang = targetLocale;
+        utt.rate = rate;
+        const voices = window.speechSynthesis.getVoices?.() ?? [];
+        const preferredVoice =
+          voices.find((v) => v.lang.toLowerCase() === targetLocale.toLowerCase()) ||
+          voices.find((v) =>
+            lang === 'te'
+              ? v.lang.toLowerCase().startsWith('te')
+              : v.lang.toLowerCase().startsWith('en-in')
+          ) ||
+          voices.find((v) => v.lang.toLowerCase().includes('in'));
+        if (preferredVoice) {
+          utt.voice = preferredVoice;
+        }
+        window.speechSynthesis.speak(utt);
+      } catch {
+        // Ignore speech synthesis errors in unsupported or autoplay-blocked browsers
+      }
+    },
+    []
+  );
+
+  const speakTextAloud = useCallback(
+    (text: string, langOverride?: UserProfile['notificationLanguage']) => {
+      const { lang, rate } = voicePrefsRef.current;
+      speakWishAloud(text, langOverride ?? lang, rate);
+    },
+    [speakWishAloud]
+  );
+
+  // Listen for foreground FCM push notifications (toast + optional spoken read-aloud)
   useEffect(() => {
     let cleanup = () => {};
     listenForegroundFcm((title, body) => {
-      pushToast(title, body, 'accent');
+      const spoken = body ? `${title}: ${body}` : title;
+      pushToast(title, body, 'accent', undefined, spoken, 8500);
+      if (voicePrefsRef.current.enabled) {
+        speakWishAloud(spoken, voicePrefsRef.current.lang, voicePrefsRef.current.rate);
+      }
     }).then((unsub) => {
       cleanup = unsub;
     });
     return () => cleanup();
-  }, [pushToast]);
+  }, [pushToast, speakWishAloud]);
 
   // Persist userData locally + debounced Firestore sync for Firebase-authenticated accounts
   useEffect(() => {
@@ -420,36 +517,6 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUserData((prev) => (prev ? updater(prev) : prev));
   }, []);
 
-  // Helper to speak text with best available Telugu / Indian English voice
-  const speakWishAloud = useCallback(
-    (text: string, lang: UserProfile['notificationLanguage'], rate = 1.0) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      try {
-        window.speechSynthesis.cancel();
-        const utt = new SpeechSynthesisUtterance(text);
-        const targetLocale = getSpeechLocaleForNotification(lang);
-        utt.lang = targetLocale;
-        utt.rate = rate;
-        const voices = window.speechSynthesis.getVoices?.() ?? [];
-        const preferredVoice =
-          voices.find((v) => v.lang.toLowerCase() === targetLocale.toLowerCase()) ||
-          voices.find((v) =>
-            lang === 'te'
-              ? v.lang.toLowerCase().startsWith('te')
-              : v.lang.toLowerCase().startsWith('en-in')
-          ) ||
-          voices.find((v) => v.lang.toLowerCase().includes('in'));
-        if (preferredVoice) {
-          utt.voice = preferredVoice;
-        }
-        window.speechSynthesis.speak(utt);
-      } catch {
-        // Ignore speech synthesis errors in unsupported or headless browsers
-      }
-    },
-    []
-  );
-
   // Real-time Firestore listener for two-way family congratulations (`users/{uid}/incomingWishes`)
   useEffect(() => {
     const uid = userData?.profile.uid;
@@ -458,7 +525,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleIncomingWishes = (wishes: IncomingWish[]) => {
       const profile = userData.profile;
       const lang = profile.notificationLanguage || 'te-rom';
-      const voiceEnabled = profile.preferences.voiceNotifications;
+      const voiceEnabled = profile.preferences.voiceNotifications ?? true;
       const voiceRate = profile.preferences.voiceRate ?? 1.0;
 
       for (const wish of wishes) {
@@ -470,12 +537,18 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           optionalMessage: wish.optionalMessage,
           language: lang,
         });
+        const spokenText = formatSpokenWishText({
+          senderName: wish.senderName,
+          optionalMessage: wish.optionalMessage,
+          milestoneTitle: wish.milestoneTitle,
+          language: lang,
+        });
         const heading = `${activeDeityTheme.notificationTitle} · Family Wishes`;
 
-        pushToast(heading, formatted, 'success', activeDeityTheme.avatarArtwork);
+        pushToast(heading, formatted, 'success', activeDeityTheme.avatarArtwork, spokenText, 8500);
 
         if (voiceEnabled) {
-          speakWishAloud(formatted, lang, voiceRate);
+          speakWishAloud(spokenText, lang, voiceRate);
         }
 
         void showNativeBrowserNotification(
@@ -516,6 +589,8 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const memberName = getProfileDisplayName(prev.profile);
       const notificationLanguage = prev.profile.notificationLanguage || 'te-rom';
       const dayThemeKey = resolveDayThemeKey(activeDeityTheme.dayIndex);
+      const emailTheme = buildEmailThemePayload(activeDeityTheme, prev.profile.preferences.darkMode);
+      const replyTo = prev.profile.email?.trim() || undefined;
 
       queueMicrotask(() => {
         if (isCloud) {
@@ -545,6 +620,8 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
               dayThemeKey,
               notificationLanguage,
               cheerDocId: makeId('cheer_badge'),
+              replyTo,
+              theme: emailTheme,
             })
               .then((emailRes) => {
                 if (emailRes.sentCount > 0) {
@@ -552,7 +629,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     emailRes.failed.length > 0 ? ` (${emailRes.failed.length} could not be delivered)` : '';
                   pushToast(
                     'Family Cheer Squad Notified ✉️',
-                    `Sent day-themed celebration email to ${emailRes.sentCount} of ${emailRes.total} loved one${emailRes.total > 1 ? 's' : ''}${partial}.`,
+                    `Sent theme-matched celebration email to ${emailRes.sentCount} of ${emailRes.total} loved one${emailRes.total > 1 ? 's' : ''}${partial}.`,
                     'success',
                     activeDeityTheme.avatarArtwork
                   );
@@ -580,6 +657,8 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
               dayThemeKey,
               notificationLanguage,
               cheerDocId: makeId('cheer_ms'),
+              replyTo,
+              theme: emailTheme,
             })
               .then((emailRes) => {
                 if (emailRes.sentCount > 0) {
@@ -587,7 +666,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     emailRes.failed.length > 0 ? ` (${emailRes.failed.length} could not be delivered)` : '';
                   pushToast(
                     'Family Cheer Squad Notified ✉️',
-                    `Sent day-themed milestone email to ${emailRes.sentCount} of ${emailRes.total} loved one${emailRes.total > 1 ? 's' : ''}${partial}.`,
+                    `Sent theme-matched milestone email to ${emailRes.sentCount} of ${emailRes.total} loved one${emailRes.total > 1 ? 's' : ''}${partial}.`,
                     'success',
                     activeDeityTheme.avatarArtwork
                   );
@@ -610,7 +689,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         achievements: res.nextAchievements,
       };
     },
-    [activeDeityTheme.avatarArtwork, activeDeityTheme.dayIndex, isCloudUser, pushToast]
+    [activeDeityTheme, isCloudUser, pushToast]
   );
 
   // Auth Handlers (Firebase Spark Plan + Graceful Local Demo Fallback)
@@ -1090,19 +1169,11 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         notifications: [newNotif, ...prev.notifications],
       }));
 
-      pushToast(dayTitle, formatted, 'accent', activeDeityTheme.avatarArtwork);
+      pushToast(dayTitle, formatted, 'accent', activeDeityTheme.avatarArtwork, formatted, 7500);
 
-      const shouldSpeak = speakOverride ?? profile?.preferences.voiceNotifications ?? false;
-      if (shouldSpeak && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-          const utt = new SpeechSynthesisUtterance(formatted);
-          utt.lang = getSpeechLocaleForNotification(lang);
-          utt.rate = profile?.preferences.voiceRate ?? 1.0;
-          window.speechSynthesis.speak(utt);
-        } catch {
-          // ignore speech errors in headless browsers
-        }
+      const shouldSpeak = speakOverride ?? profile?.preferences.voiceNotifications ?? true;
+      if (shouldSpeak) {
+        speakWishAloud(formatted, lang, profile?.preferences.voiceRate ?? 1.0);
       }
 
       void showNativeBrowserNotification(
@@ -1113,7 +1184,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return formatted;
     },
-    [activeDeityTheme, mutate, pushToast, userData?.profile]
+    [activeDeityTheme, mutate, pushToast, speakWishAloud, userData?.profile]
   );
 
   // Water Tracker (+20 Shakti Points upon completing daily water goal 8/8!)
@@ -2139,6 +2210,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     toasts,
     dismissToast,
     pushToast,
+    speakTextAloud,
     isCloudUser,
     signInDemo,
     signInEmail,

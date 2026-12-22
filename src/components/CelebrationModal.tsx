@@ -10,7 +10,11 @@ import {
 } from 'lucide-react';
 import { useMaha } from '../context/MahaContext';
 import { buildCheerShareLinks, formatCheerSquadMessage } from '../utils/shaktiEngine';
-import { resolveDayThemeKey, sendAutomaticCelebrationEmails } from '../utils/celebrationEmail';
+import {
+  buildEmailThemePayload,
+  resolveDayThemeKey,
+  sendAutomaticCelebrationEmails,
+} from '../utils/celebrationEmail';
 import { getProfileDisplayName } from '../utils/notificationEngine';
 
 export const CelebrationModal: React.FC = () => {
@@ -62,14 +66,14 @@ export const CelebrationModal: React.FC = () => {
       dayThemeKey: resolveDayThemeKey(activeDeityTheme.dayIndex),
       notificationLanguage: userData.profile.notificationLanguage,
       cheerDocId: `cheer_${Date.now()}`,
+      replyTo: userData.profile.email || undefined,
+      theme: buildEmailThemePayload(activeDeityTheme, userData.profile.preferences.darkMode),
     });
     setSendingResend(false);
     if (res.sentCount > 0) {
       const partialNote =
-        res.failed.length > 0
-          ? ` (${res.failed.length} failed — verify your sending domain in Resend to deliver to external addresses.)`
-          : '';
-      const msg = `Day-themed celebration email sent to ${res.sentCount} of ${res.total} cheer contact${res.total > 1 ? 's' : ''}!${partialNote}`;
+        res.failed.length > 0 ? ` (${res.failed.length} could not be delivered.)` : '';
+      const msg = `Theme-matched celebration email sent to ${res.sentCount} of ${res.total} cheer contact${res.total > 1 ? 's' : ''}!${partialNote}`;
       setResendFeedback({ ok: true, text: msg });
       pushToast('Celebration Email Sent ✉️', msg, 'success', activeDeityTheme.avatarArtwork);
     } else {
@@ -77,7 +81,7 @@ export const CelebrationModal: React.FC = () => {
         ok: false,
         text:
           res.error ||
-          'Add RESEND_API_KEY in Vercel environment variables to enable automatic Resend emails.',
+          'Add GMAIL_USER and GMAIL_APP_PASSWORD in Vercel environment variables to enable automatic celebration emails.',
       });
     }
   };
@@ -256,8 +260,8 @@ export const CelebrationModal: React.FC = () => {
                   <Mail className="w-4 h-4" />
                   <span>
                     {sendingResend
-                      ? 'Sending Day-Themed Email...'
-                      : `Send Day-Themed Email to ${enabledWithEmails.length} Loved One${enabledWithEmails.length > 1 ? 's' : ''} (Resend)`}
+                      ? 'Sending Theme-Matched Email...'
+                      : `Send Theme-Matched Email to ${enabledWithEmails.length} Loved One${enabledWithEmails.length > 1 ? 's' : ''}`}
                   </span>
                 </button>
                 {resendFeedback && (

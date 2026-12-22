@@ -24,6 +24,7 @@ import {
   Sparkles,
   Users,
   Utensils,
+  Volume2,
   Wallet,
   WifiOff,
   X,
@@ -93,6 +94,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     ui,
     toasts,
     dismissToast,
+    speakTextAloud,
     signOut,
   } = useMaha();
 
@@ -575,14 +577,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                aria-label="Dismiss alert"
-                onClick={() => dismissToast(toast.id)}
-                className="p-1 text-[var(--maha-text-muted)] hover:text-[var(--maha-text)] cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  data-testid="toast-replay-btn"
+                  aria-label="Replay notification aloud"
+                  title="Replay aloud"
+                  onClick={() =>
+                    speakTextAloud(toast.spokenText || `${toast.title}. ${toast.message}`)
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-[var(--deity-accent-strong)] bg-[var(--deity-accent-soft)] hover:opacity-90 border border-[var(--deity-accent-border)] cursor-pointer transition-opacity"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Replay</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss alert"
+                  onClick={() => dismissToast(toast.id)}
+                  className="p-1 text-[var(--maha-text-muted)] hover:text-[var(--maha-text)] cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
