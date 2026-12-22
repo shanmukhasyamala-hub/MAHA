@@ -547,10 +547,12 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
               cheerDocId: makeId('cheer_badge'),
             })
               .then((emailRes) => {
-                if (emailRes.ok && emailRes.sentCount > 0) {
+                if (emailRes.sentCount > 0) {
+                  const partial =
+                    emailRes.failed.length > 0 ? ` (${emailRes.failed.length} could not be delivered)` : '';
                   pushToast(
                     'Family Cheer Squad Notified ✉️',
-                    `Sent day-themed celebration email to ${emailRes.sentCount} loved one${emailRes.sentCount > 1 ? 's' : ''}.`,
+                    `Sent day-themed celebration email to ${emailRes.sentCount} of ${emailRes.total} loved one${emailRes.total > 1 ? 's' : ''}${partial}.`,
                     'success',
                     activeDeityTheme.avatarArtwork
                   );
@@ -580,10 +582,12 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
               cheerDocId: makeId('cheer_ms'),
             })
               .then((emailRes) => {
-                if (emailRes.ok && emailRes.sentCount > 0) {
+                if (emailRes.sentCount > 0) {
+                  const partial =
+                    emailRes.failed.length > 0 ? ` (${emailRes.failed.length} could not be delivered)` : '';
                   pushToast(
                     'Family Cheer Squad Notified ✉️',
-                    `Sent day-themed milestone email to ${emailRes.sentCount} loved one${emailRes.sentCount > 1 ? 's' : ''}.`,
+                    `Sent day-themed milestone email to ${emailRes.sentCount} of ${emailRes.total} loved one${emailRes.total > 1 ? 's' : ''}${partial}.`,
                     'success',
                     activeDeityTheme.avatarArtwork
                   );

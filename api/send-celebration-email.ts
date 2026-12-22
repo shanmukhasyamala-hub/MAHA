@@ -1,5 +1,6 @@
 export interface CelebrationEmailRequest {
   userId?: string;
+  recipients?: string[];
   recipientEmails?: string[];
   recipientNames?: Record<string, string>;
   memberName?: string;
@@ -289,7 +290,10 @@ export default async function handler(
       ? body.notificationLanguage
       : 'en';
 
-  const rawRecipients = Array.isArray(body.recipientEmails) ? body.recipientEmails : [];
+  const rawRecipients = [
+    ...(Array.isArray(body.recipients) ? body.recipients : []),
+    ...(Array.isArray(body.recipientEmails) ? body.recipientEmails : []),
+  ];
   const validRecipients = Array.from(
     new Set(
       rawRecipients
@@ -297,11 +301,13 @@ export default async function handler(
         .map((e) => e.trim().toLowerCase())
         .filter((e) => EMAIL_REGEX.test(e))
     )
-  ).slice(0, 10);
+  ).slice(0, 25);
 
   if (!userId || validRecipients.length === 0) {
     res.status(400).json({
       ok: false,
+      sent: [],
+      failed: [],
       error: 'Please provide userId and at least one valid recipient email.',
     });
     return;
@@ -321,9 +327,8 @@ export default async function handler(
   const nameMap =
     body.recipientNames && typeof body.recipientNames === 'object' ? body.recipientNames : {};
 
-  const results: Array<{ email: string; ok: boolean; id?: string; error?: string }> = [];
-
-  for (const email of validRecipients) {
+  // Build one personalized email object per recipient so no one sees other recipients' addresses
+  const batchPayloads = validRecipients.map((email) => {
     const contactName =
       typeof nameMap[email] === 'string' && nameMap[email].trim()
         ? nameMap[email].trim().slice(0, 60)
@@ -350,47 +355,132 @@ export default async function handler(
       congratsUrl,
     });
 
-    try {
-      const resendRes = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: [email],
-          subject,
-          html,
-        }),
-      });
-      const data = (await resendRes.json().catch(() => ({}))) as {
-        id?: string;
-        message?: string;
-      };
-      if (resendRes.ok) {
-        results.push({ email, ok: true, id: data.id });
-      } else {
-        results.push({
-          email,
-          ok: false,
-          error: data.message || `Resend returned ${resendRes.status}`,
-        });
+    return {
+      email,
+      payload: {
+        from: fromEmail,
+        to: [email],
+        subject,
+        html,
+      },
+    };
+  });
+
+  const sent: string[] = [];
+  const failed: Array<{ email: string; error: string }> = [];
+
+  // 1. Send all recipients together via Resend Batch API (`POST https://api.resend.com/emails/batch`)
+  let batchHandled = false;
+  try {
+    const batchRes = await fetch('https://api.resend.com/emails/batch', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+        'x-batch-validation': 'permissive',
+      },
+      body: JSON.stringify(batchPayloads.map((item) => item.payload)),
+    });
+
+    const batchJson = (await batchRes.json().catch(() => ({}))) as {
+      data?: Array<{ id?: string; error?: string }>;
+      errors?: Array<{ index?: number; message?: string }>;
+      message?: string;
+    };
+
+    if (batchRes.ok && Array.isArray(batchJson.data)) {
+      batchHandled = true;
+      const errorByIndex = new Map<number, string>();
+      if (Array.isArray(batchJson.errors)) {
+        for (const errItem of batchJson.errors) {
+          if (typeof errItem?.index === 'number') {
+            errorByIndex.set(errItem.index, errItem.message || 'Delivery failed');
+          }
+        }
       }
-    } catch (err) {
-      results.push({
-        email,
-        ok: false,
-        error: err instanceof Error ? err.message : 'Network error calling Resend API',
+
+      batchPayloads.forEach((item, idx) => {
+        const entry = batchJson.data?.[idx];
+        const indexedErr = errorByIndex.get(idx);
+        if (indexedErr) {
+          failed.push({ email: item.email, error: indexedErr });
+        } else if (entry && entry.id) {
+          sent.push(item.email);
+        } else {
+          failed.push({
+            email: item.email,
+            error: entry?.error || batchJson.message || 'Recipient could not be delivered',
+          });
+        }
+      });
+    } else {
+      console.warn('[MAHA Celebration Email] Resend batch returned non-OK, isolating per recipient:', {
+        status: batchRes.status,
+        message: batchJson.message,
       });
     }
+  } catch (err) {
+    console.warn('[MAHA Celebration Email] Resend batch network error, isolating per recipient:', err);
   }
 
-  const sentCount = results.filter((r) => r.ok).length;
-  res.status(sentCount > 0 ? 200 : 502).json({
-    ok: sentCount > 0,
-    sentCount,
+  // 2. If Resend rejected the whole batch (e.g. sandbox blocking 1 external email while others are allowed),
+  // send per-recipient individually so allowed addresses still succeed without aborting the batch.
+  if (!batchHandled) {
+    const individualResults = await Promise.allSettled(
+      batchPayloads.map(async (item) => {
+        const r = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(item.payload),
+        });
+        const data = (await r.json().catch(() => ({}))) as { id?: string; message?: string };
+        if (r.ok) {
+          return { email: item.email, ok: true as const };
+        }
+        return {
+          email: item.email,
+          ok: false as const,
+          error: data.message || `Resend returned ${r.status}`,
+        };
+      })
+    );
+
+    individualResults.forEach((settled, idx) => {
+      const email = batchPayloads[idx].email;
+      if (settled.status === 'fulfilled') {
+        if (settled.value.ok) {
+          sent.push(email);
+        } else {
+          failed.push({ email, error: settled.value.error });
+        }
+      } else {
+        failed.push({
+          email,
+          error:
+            settled.reason instanceof Error
+              ? settled.reason.message
+              : 'Network error calling Resend API',
+        });
+      }
+    });
+  }
+
+  console.info('[MAHA Celebration Email] Delivery summary:', {
+    sentCount: sent.length,
+    failedCount: failed.length,
+    sent,
+    failed,
+  });
+
+  res.status(sent.length > 0 ? 200 : 502).json({
+    ok: sent.length > 0,
+    sent,
+    failed,
+    sentCount: sent.length,
     total: validRecipients.length,
-    results,
+    error: sent.length === 0 ? failed[0]?.error || 'No celebration emails could be delivered.' : undefined,
   });
 }

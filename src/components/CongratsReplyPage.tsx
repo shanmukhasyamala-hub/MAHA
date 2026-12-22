@@ -78,6 +78,24 @@ export const CongratsReplyPage: React.FC = () => {
       setError(res.error);
       return;
     }
+
+    // Wake the owner's phone/browser via background Web Push even when MAHA is closed
+    if (uid && !res.localOnly) {
+      fetch('/api/send-push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: uid,
+          title: `${dayTheme.notificationTitle} · Family Wishes`,
+          body: liveVoicePreview,
+          icon: dayTheme.avatarArtwork || '/pwa-192x192.png',
+          url: '/',
+        }),
+      }).catch((pushErr) => {
+        console.warn('[MAHA /congrats] Background push notification trigger skipped:', pushErr);
+      });
+    }
+
     setSubmitted(true);
   };
 

@@ -191,9 +191,29 @@ function normalizeGeminiApiError(status: number, message?: string): string {
     return 'Your Gemini API key reached its temporary rate limit. Please wait a minute and try again.';
   }
   if (status === 503 || raw.includes('high demand') || raw.includes('overloaded')) {
-    return 'Gemini is experiencing high demand right now. We retried and checked fallback Flash models — please try again in a moment.';
+    return 'All available Gemini Flash models are experiencing temporary high demand right now. Please try again in a moment.';
   }
   return message?.trim() || CONNECTION_ERROR_MESSAGE;
+}
+
+const MODEL_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const MODEL_COOLDOWN_MS = 60 * 1000; // 60 seconds cooldown for temporarily overloaded models
+const SESSION_CACHE_PREFIX = 'maha_gemini_flash_models_v1_';
+
+const memoryModelCache = new Map<string, { models: string[]; cachedAt: number }>();
+const overloadedModelCooldown = new Map<string, number>();
+
+/**
+ * Produces a short non-reversible cache key fingerprint so the raw API key
+ * is never written into sessionStorage keys.
+ */
+function fingerprintApiKey(apiKey: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < apiKey.length; i += 1) {
+    hash ^= apiKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
 }
 
 /**
@@ -209,8 +229,8 @@ export function buildGeminiGenerateUrl(modelId: string, apiKey: string): string 
 }
 
 /**
- * Pure predicate deciding whether a failed Gemini response should trigger
- * a 1.5s retry on the primary model followed by dynamic Flash fallback.
+ * Pure predicate deciding whether a failed Gemini response should immediately
+ * fall through to the next available Flash model.
  */
 export function shouldRetryOrFallbackGemini(status: number, message?: string): boolean {
   if (status === 503 || status === 429 || status === 404) {
@@ -223,55 +243,159 @@ export function shouldRetryOrFallbackGemini(status: number, message?: string): b
     lower.includes('not available') ||
     lower.includes('no longer available') ||
     lower.includes('not found') ||
-    lower.includes('is not supported')
+    lower.includes('is not supported') ||
+    lower.includes('unavailable')
   );
 }
 
+function isFatalAuthError(status: number, message?: string): boolean {
+  const lower = (message || '').toLowerCase();
+  if (status === 401 || status === 403 || lower.includes('permission_denied')) {
+    return true;
+  }
+  if (status === 400 && (lower.includes('api key not valid') || lower.includes('api_key_invalid'))) {
+    return true;
+  }
+  return false;
+}
+
+const RETIRED_OR_NON_TEXT_FLASH_PATTERNS = [
+  /^gemini-2\.0-flash(?:-001|-exp)?$/i,
+  /audio|tts|image|live|robotics|computer-use|thinking-exp|embedding/i,
+];
+
+function flashStabilityScore(modelId: string): number {
+  const lower = modelId.toLowerCase();
+  // Prefer stable, generally available Flash models first (least prone to preview spikes)
+  if (lower === 'gemini-2.5-flash') return 10;
+  if (lower === 'gemini-flash-latest') return 15;
+  if (lower === 'gemini-2.5-flash-lite') return 20;
+  if (lower === 'gemini-flash-lite-latest') return 25;
+  if (lower === 'gemini-3.8-flash') return 30;
+  if (!lower.includes('preview') && !lower.includes('exp') && !lower.includes('lite')) return 35;
+  if (!lower.includes('preview') && !lower.includes('exp') && lower.includes('lite')) return 45;
+  if (lower.includes('preview') && !lower.includes('lite')) return 60;
+  if (lower.includes('preview') && lower.includes('lite')) return 70;
+  return 85;
+}
+
 /**
- * Pure selector for dynamic fallback: filters Google's `/v1beta/models` list for
- * models supporting `generateContent` whose name contains `"flash"`,
- * excluding the failed primary model and retired `gemini-2.0-flash`.
+ * Pure ranker: filters `/v1beta/models` for models supporting `generateContent`
+ * whose name contains `"flash"`, strips leading `models/`, excludes retired
+ * `gemini-2.0-flash` and non-text variants, and sorts by stability.
+ */
+export function rankAvailableFlashModels(models: GeminiModelListItem[]): string[] {
+  const seen = new Set<string>();
+  const filtered: string[] = [];
+
+  for (const m of models || []) {
+    if (typeof m?.name !== 'string') continue;
+    if (!m.name.toLowerCase().includes('flash')) continue;
+    if (!Array.isArray(m.supportedGenerationMethods) || !m.supportedGenerationMethods.includes('generateContent')) {
+      continue;
+    }
+    const cleanId = normalizeGeminiModelId(m.name);
+    if (!cleanId) continue;
+    if (RETIRED_OR_NON_TEXT_FLASH_PATTERNS.some((rx) => rx.test(cleanId))) continue;
+    const key = cleanId.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    filtered.push(cleanId);
+  }
+
+  return filtered.sort((a, b) => flashStabilityScore(a) - flashStabilityScore(b));
+}
+
+/**
+ * Pure selector for fallback: returns the first ranked Flash model excluding `excludeModel`.
  */
 export function selectFallbackFlashModel(
   models: GeminiModelListItem[],
   excludeModel = GEMINI_PRIMARY_MODEL
 ): string | null {
-  const excluded = new Set<string>([
-    normalizeGeminiModelId(excludeModel).toLowerCase(),
-    'gemini-3.8-flash',
-    'gemini-2.0-flash',
-  ]);
-  const candidates = (models || [])
-    .filter(
-      (m) =>
-        typeof m?.name === 'string' &&
-        m.name.toLowerCase().includes('flash') &&
-        Array.isArray(m.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('generateContent')
-    )
-    .map((m) => normalizeGeminiModelId(m.name!))
-    .filter((id) => Boolean(id) && !excluded.has(id.toLowerCase()));
-
-  return candidates[0] ?? null;
+  const excluded = normalizeGeminiModelId(excludeModel).toLowerCase();
+  const ranked = rankAvailableFlashModels(models).filter((id) => id.toLowerCase() !== excluded);
+  return ranked[0] ?? null;
 }
 
-async function discoverAvailableFlashModel(
-  trimmedKey: string,
-  excludeModel = GEMINI_PRIMARY_MODEL
-): Promise<string | null> {
-  try {
-    const listUrl = `${GEMINI_BASE_URL}?key=${encodeURIComponent(trimmedKey)}`;
-    const res = await fetch(listUrl, { method: 'GET' });
-    if (!res.ok) return null;
-    const json = (await res.json().catch(() => ({}))) as GeminiModelListResponse;
-    return selectFallbackFlashModel(json.models ?? [], excludeModel);
-  } catch {
-    return null;
+function readCachedModels(cacheKey: string): string[] | null {
+  const now = Date.now();
+  const mem = memoryModelCache.get(cacheKey);
+  if (mem && now - mem.cachedAt < MODEL_CACHE_TTL_MS && mem.models.length > 0) {
+    return mem.models;
+  }
+
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    try {
+      const raw = window.sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${cacheKey}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { models?: string[]; cachedAt?: number };
+        if (
+          Array.isArray(parsed.models) &&
+          parsed.models.length > 0 &&
+          typeof parsed.cachedAt === 'number' &&
+          now - parsed.cachedAt < MODEL_CACHE_TTL_MS
+        ) {
+          memoryModelCache.set(cacheKey, { models: parsed.models, cachedAt: parsed.cachedAt });
+          return parsed.models;
+        }
+      }
+    } catch {
+      // Ignore storage access errors in private browsing modes
+    }
+  }
+  return null;
+}
+
+function writeCachedModels(cacheKey: string, models: string[]): void {
+  const entry = { models, cachedAt: Date.now() };
+  memoryModelCache.set(cacheKey, entry);
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    try {
+      window.sessionStorage.setItem(`${SESSION_CACHE_PREFIX}${cacheKey}`, JSON.stringify(entry));
+    } catch {
+      // Ignore quota / private mode errors
+    }
   }
 }
 
-function waitMs(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function getAvailableFlashModels(trimmedKey: string): Promise<string[]> {
+  const cacheKey = fingerprintApiKey(trimmedKey);
+  const cached = readCachedModels(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const listUrl = `${GEMINI_BASE_URL}?key=${encodeURIComponent(trimmedKey)}`;
+    const res = await fetch(listUrl, { method: 'GET' });
+    if (res.ok) {
+      const json = (await res.json().catch(() => ({}))) as GeminiModelListResponse;
+      const ranked = rankAvailableFlashModels(json.models ?? []);
+      if (ranked.length > 0) {
+        writeCachedModels(cacheKey, ranked);
+        return ranked;
+      }
+    }
+  } catch {
+    // Fall through to safe baseline list below
+  }
+
+  return ['gemini-flash-latest', GEMINI_PRIMARY_MODEL];
+}
+
+function orderByHealth(models: string[]): string[] {
+  const now = Date.now();
+  const healthy: string[] = [];
+  const cooling: string[] = [];
+  for (const m of models) {
+    const until = overloadedModelCooldown.get(m) ?? 0;
+    if (until > now) {
+      cooling.push(m);
+    } else {
+      overloadedModelCooldown.delete(m);
+      healthy.push(m);
+    }
+  }
+  return [...healthy, ...cooling];
 }
 
 async function callGeminiDirect(
@@ -295,31 +419,46 @@ async function callGeminiDirect(
     return { res, json, model: cleanModel };
   };
 
-  // 1. Try primary model (gemini-3.8-flash)
-  let attempt = await invokeModel(GEMINI_PRIMARY_MODEL);
+  const discovered = await getAvailableFlashModels(trimmedKey);
+  const tryOrder = orderByHealth(discovered);
 
-  if (
-    !attempt.res.ok &&
-    shouldRetryOrFallbackGemini(attempt.res.status, attempt.json?.error?.message)
-  ) {
-    // 2. Wait 1.5s and retry gemini-3.8-flash once
-    await waitMs(1500);
-    attempt = await invokeModel(GEMINI_PRIMARY_MODEL);
+  let lastStatus = 503;
+  let lastMessage: string | undefined;
 
-    // 3. If it still fails, dynamically discover an available Flash model (excluding 3.8 & retired 2.0)
-    if (!attempt.res.ok) {
-      const fallbackModel = await discoverAvailableFlashModel(trimmedKey, GEMINI_PRIMARY_MODEL);
-      if (fallbackModel) {
-        attempt = await invokeModel(fallbackModel);
-      }
+  for (const candidate of tryOrder) {
+    let attempt: { res: Response; json: GeminiGenerateResponse; model: string };
+    try {
+      attempt = await invokeModel(candidate);
+    } catch (err) {
+      lastStatus = 503;
+      lastMessage = err instanceof Error ? err.message : 'Network error reaching Gemini';
+      continue;
     }
+
+    if (attempt.res.ok) {
+      overloadedModelCooldown.delete(attempt.model);
+      return { data: attempt.json, modelUsed: attempt.model };
+    }
+
+    lastStatus = attempt.res.status;
+    lastMessage = attempt.json?.error?.message;
+
+    // Immediately fail on invalid/rejected API keys (no point trying more models)
+    if (isFatalAuthError(lastStatus, lastMessage)) {
+      throw new Error(normalizeGeminiApiError(lastStatus, lastMessage));
+    }
+
+    // Immediately fall through to the next available Flash model on 503/429/404/high demand
+    if (shouldRetryOrFallbackGemini(lastStatus, lastMessage)) {
+      overloadedModelCooldown.set(attempt.model, Date.now() + MODEL_COOLDOWN_MS);
+      continue;
+    }
+
+    // Non-transient client payload error (e.g. malformed request)
+    throw new Error(normalizeGeminiApiError(lastStatus, lastMessage));
   }
 
-  if (!attempt.res.ok) {
-    throw new Error(normalizeGeminiApiError(attempt.res.status, attempt.json?.error?.message));
-  }
-
-  return { data: attempt.json, modelUsed: attempt.model };
+  throw new Error(normalizeGeminiApiError(lastStatus, lastMessage));
 }
 
 function extractTextAndActions(data: GeminiGenerateResponse): {

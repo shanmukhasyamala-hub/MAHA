@@ -95,6 +95,33 @@ export function buildCongratsReplyUrl(params: {
   return `${base}/congrats?${query.toString()}`;
 }
 
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/**
+ * Collects ALL valid email addresses from saved cheer contacts (deduplicated, trimmed, non-empty).
+ */
+export function collectCheerRecipientEmails(
+  contacts: CelebrationContact[],
+  onlyEnabled = true
+): { recipients: string[]; recipientNames: Record<string, string> } {
+  const seen = new Set<string>();
+  const recipients: string[] = [];
+  const recipientNames: Record<string, string> = {};
+
+  for (const c of contacts || []) {
+    if (onlyEnabled && c.enabled === false) continue;
+    if (typeof c.email !== 'string') continue;
+    const cleaned = c.email.trim().toLowerCase();
+    if (!cleaned || !SIMPLE_EMAIL_REGEX.test(cleaned)) continue;
+    if (seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    recipients.push(cleaned);
+    recipientNames[cleaned] = (c.name || '').trim() || cleaned.split('@')[0];
+  }
+
+  return { recipients, recipientNames };
+}
+
 export async function sendAutomaticCelebrationEmails(params: {
   userId: string;
   contacts: CelebrationContact[];
@@ -104,18 +131,18 @@ export async function sendAutomaticCelebrationEmails(params: {
   dayThemeKey: string;
   notificationLanguage: NotificationLanguage;
   cheerDocId: string;
-}): Promise<{ ok: boolean; sentCount: number; skipped?: boolean; error?: string }> {
-  const enabledWithEmails = params.contacts.filter(
-    (c) => c.enabled && typeof c.email === 'string' && c.email.trim().includes('@')
-  );
-  if (enabledWithEmails.length === 0) {
-    return { ok: false, sentCount: 0, skipped: true };
-  }
-
-  const recipientEmails = enabledWithEmails.map((c) => c.email!.trim().toLowerCase());
-  const recipientNames: Record<string, string> = {};
-  for (const c of enabledWithEmails) {
-    recipientNames[c.email!.trim().toLowerCase()] = c.name;
+}): Promise<{
+  ok: boolean;
+  sent: string[];
+  failed: Array<{ email: string; error: string }>;
+  sentCount: number;
+  total: number;
+  skipped?: boolean;
+  error?: string;
+}> {
+  const { recipients, recipientNames } = collectCheerRecipientEmails(params.contacts, true);
+  if (recipients.length === 0) {
+    return { ok: false, sent: [], failed: [], sentCount: 0, total: 0, skipped: true };
   }
 
   try {
@@ -124,7 +151,8 @@ export async function sendAutomaticCelebrationEmails(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         userId: params.userId,
-        recipientEmails,
+        recipients,
+        recipientEmails: recipients,
         recipientNames,
         memberName: params.memberName,
         milestoneTitle: params.milestoneTitle,
@@ -136,20 +164,35 @@ export async function sendAutomaticCelebrationEmails(params: {
     });
     const json = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
+      sent?: string[];
+      failed?: Array<{ email: string; error: string }>;
       sentCount?: number;
+      total?: number;
       skipped?: boolean;
       error?: string;
     };
+    const sent = Array.isArray(json.sent) ? json.sent : [];
+    const failed = Array.isArray(json.failed) ? json.failed : [];
+    const sentCount = typeof json.sentCount === 'number' ? json.sentCount : sent.length;
     return {
       ok: Boolean(json.ok),
-      sentCount: Number(json.sentCount) || 0,
+      sent,
+      failed,
+      sentCount,
+      total: typeof json.total === 'number' ? json.total : recipients.length,
       skipped: json.skipped,
       error: json.error,
     };
   } catch (err) {
     return {
       ok: false,
+      sent: [],
+      failed: recipients.map((email) => ({
+        email,
+        error: err instanceof Error ? err.message : 'Unable to send celebration emails.',
+      })),
       sentCount: 0,
+      total: recipients.length,
       error: err instanceof Error ? err.message : 'Unable to send celebration emails.',
     };
   }

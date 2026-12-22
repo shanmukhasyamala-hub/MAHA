@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import sendCelebrationEmailHandler from './api/send-celebration-email.ts';
+import sendPushHandler from './api/send-push.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -624,6 +625,31 @@ ${rawNotes ? `Additional report text provided by user:\n${rawNotes}` : ''}`;
       {
         method: req.method,
         body: req.body,
+        headers: req.headers as Record<string, string | string[] | undefined>,
+      },
+      vercelRes
+    );
+  });
+
+  // Server-side Background Web Push via Firebase Admin SDK (mirrors Vercel Serverless Function)
+  app.all('/api/send-push', async (req: Request, res: Response) => {
+    const vercelRes = {
+      status(code: number) {
+        res.status(code);
+        return vercelRes;
+      },
+      json(payload: unknown) {
+        res.json(payload);
+      },
+      setHeader(name: string, value: string) {
+        res.setHeader(name, value);
+      },
+    };
+    await sendPushHandler(
+      {
+        method: req.method,
+        body: req.body,
+        query: req.query as Record<string, string | string[] | undefined>,
         headers: req.headers as Record<string, string | string[] | undefined>,
       },
       vercelRes

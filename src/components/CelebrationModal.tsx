@@ -55,7 +55,7 @@ export const CelebrationModal: React.FC = () => {
     setResendFeedback(null);
     const res = await sendAutomaticCelebrationEmails({
       userId: userData.profile.uid,
-      contacts: enabledWithEmails,
+      contacts: userData.celebrationContacts ?? [],
       memberName: displayName,
       milestoneTitle: activeCelebration.badgeName || activeCelebration.title,
       points: activeCelebration.totalPoints,
@@ -64,8 +64,12 @@ export const CelebrationModal: React.FC = () => {
       cheerDocId: `cheer_${Date.now()}`,
     });
     setSendingResend(false);
-    if (res.ok && res.sentCount > 0) {
-      const msg = `Day-themed celebration email sent to ${res.sentCount} loved one${res.sentCount > 1 ? 's' : ''}!`;
+    if (res.sentCount > 0) {
+      const partialNote =
+        res.failed.length > 0
+          ? ` (${res.failed.length} failed — verify your sending domain in Resend to deliver to external addresses.)`
+          : '';
+      const msg = `Day-themed celebration email sent to ${res.sentCount} of ${res.total} cheer contact${res.total > 1 ? 's' : ''}!${partialNote}`;
       setResendFeedback({ ok: true, text: msg });
       pushToast('Celebration Email Sent ✉️', msg, 'success', activeDeityTheme.avatarArtwork);
     } else {

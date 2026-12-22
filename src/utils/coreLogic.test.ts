@@ -9,6 +9,7 @@ import {
 import {
   buildGeminiGenerateUrl,
   normalizeGeminiModelId,
+  rankAvailableFlashModels,
   selectFallbackFlashModel,
   shouldRetryOrFallbackGemini,
 } from '../services/geminiService';
@@ -32,11 +33,13 @@ import {
 } from './shaktiEngine';
 import {
   buildCongratsReplyUrl,
+  collectCheerRecipientEmails,
   formatIncomingWishNotification,
   parseDayThemeKey,
   resolveDayThemeKey,
 } from './celebrationEmail';
 import { buildCelebrationEmailHtml, resolveEmailTheme } from '../../api/send-celebration-email';
+import { isInvalidFcmTokenError, sanitizePushLink } from '../../api/send-push';
 
 test('7-day automatic deity theme cycle maps all 7 days and notification headers accurately', () => {
   // Monday (2026-12-21 is Monday)
@@ -379,7 +382,43 @@ test('selectFallbackFlashModel excludes primary 3.8-flash and retired 2.0-flash 
     ],
     'gemini-3.8-flash'
   );
-  assert.equal(none, null);
+  const ranked = rankAvailableFlashModels([
+    { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-2.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] },
+  ]);
+  assert.deepEqual(ranked, [
+    'gemini-2.5-flash',
+    'gemini-flash-latest',
+    'gemini-2.5-flash-lite',
+    'gemini-3-flash-preview',
+  ]);
+});
+
+test('collectCheerRecipientEmails collects all deduplicated trimmed enabled emails and sanitizePushLink blocks unsafe URLs', () => {
+  const { recipients, recipientNames } = collectCheerRecipientEmails([
+    { id: '1', name: 'Srinivas', relation: 'Husband', phone: '', email: '  Srinivas@Example.com ', enabled: true },
+    { id: '2', name: 'Chintalli', relation: 'Daughter', phone: '', email: 'chintalli@example.com', enabled: true },
+    { id: '3', name: 'Dup', relation: 'Husband', phone: '', email: 'srinivas@example.com', enabled: true },
+    { id: '4', name: 'Muted', relation: 'Friend', phone: '', email: 'muted@example.com', enabled: false },
+    { id: '5', name: 'Empty', relation: 'Sister', phone: '', email: '   ', enabled: true },
+  ]);
+  assert.deepEqual(recipients, ['srinivas@example.com', 'chintalli@example.com']);
+  assert.equal(recipientNames['srinivas@example.com'], 'Srinivas');
+  assert.equal(recipientNames['chintalli@example.com'], 'Chintalli');
+
+  assert.equal(
+    sanitizePushLink('/assets/deities/friday-avatar.png', 'https://maha-beta-seven.vercel.app'),
+    'https://maha-beta-seven.vercel.app/assets/deities/friday-avatar.png'
+  );
+  assert.equal(
+    sanitizePushLink('javascript:alert(1)', 'https://maha-beta-seven.vercel.app'),
+    'https://maha-beta-seven.vercel.app/'
+  );
+  assert.equal(isInvalidFcmTokenError('messaging/registration-token-not-registered'), true);
+  assert.equal(isInvalidFcmTokenError('messaging/internal-error'), false);
 });
 
 
