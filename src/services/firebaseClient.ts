@@ -53,6 +53,7 @@ export const FIREBASE_WEB_CONFIG = {
   apiKey: env.VITE_FIREBASE_API_KEY || 'AIzaSyCxK0f5d3jaGI6uo5A0l4klbwdY4S2vu2k',
   authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'maha-7405d.firebaseapp.com',
   projectId: env.VITE_FIREBASE_PROJECT_ID || 'maha-7405d',
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'maha-7405d.firebasestorage.app',
   messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '1055584008524',
   appId: env.VITE_FIREBASE_APP_ID || '1:1055584008524:web:00b668485c897a2c7e77e9',
   measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || 'G-QMVHL45TVH',
@@ -526,38 +527,129 @@ export function subscribeUserFirestore(
   }
 }
 
+export type PushNotificationMode = 'inactive' | 'fcm' | 'browser-fallback';
+
 /**
- * Firebase Cloud Messaging (FCM) Web Push Registration
- * Saves device token under `users/{userId}/fcmTokens/{token}` in Firestore.
+ * Displays a native browser notification via ServiceWorkerRegistration.showNotification
+ * when available, gracefully falling back to `new Notification(...)`.
+ */
+export async function showNativeBrowserNotification(
+  title: string,
+  body: string,
+  icon = '/pwa-192x192.png',
+  swReg?: ServiceWorkerRegistration
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
+
+  try {
+    if (swReg && typeof swReg.showNotification === 'function') {
+      await swReg.showNotification(title, {
+        body,
+        icon,
+        badge: '/pwa-192x192.png',
+      });
+      return true;
+    }
+  } catch (err) {
+    console.warn('[MAHA Notifications] registration.showNotification fallback to new Notification:', err);
+  }
+
+  try {
+    new Notification(title, { body, icon });
+    return true;
+  } catch (err) {
+    console.warn('[MAHA Notifications] Direct Browser Notification unavailable:', err);
+    return false;
+  }
+}
+
+/**
+ * Firebase Cloud Messaging (FCM) Web Push Registration with graceful Browser Notification API fallback.
+ * 1. Requests Notification.requestPermission() and immediately fires a confirmation notification.
+ * 2. Registers `/firebase-messaging-sw.js` and requests an FCM token using VITE_FIREBASE_VAPID_KEY.
+ * 3. If SW registration, VAPID key, or `getToken()` fails, falls back cleanly to Browser Notification API
+ *    without crashing or blocking in-app reminders, water alerts, or live `/congrats` wishes.
  */
 export async function registerFcmPushToken(
-  uid: string
-): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
+  uid: string,
+  confirmNotice?: { title: string; body: string; icon?: string }
+): Promise<
+  | {
+      ok: true;
+      mode: 'fcm' | 'browser-fallback';
+      token: string | null;
+      message: string;
+    }
+  | { ok: false; error: string }
+> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
-    return { ok: false, error: 'This browser does not support Web Push notifications.' };
+    return { ok: false, error: 'This browser does not support native browser notifications.' };
   }
+
+  let permission: NotificationPermission;
   try {
-    const permission = await Notification.requestPermission();
-    if (permission !== 'granted') {
-      return { ok: false, error: 'Notification permission was not granted.' };
+    permission = await Notification.requestPermission();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to request notification permission.';
+    return { ok: false, error: msg };
+  }
+
+  if (permission !== 'granted') {
+    return {
+      ok: false,
+      error: 'Notification permission was not granted. Please allow notifications in your browser settings.',
+    };
+  }
+
+  const confirmTitle = confirmNotice?.title || 'MAHA Notifications Enabled';
+  const confirmBody =
+    confirmNotice?.body || 'You will now receive day-themed deity reminders, water alerts, and family wishes.';
+  const confirmIcon = confirmNotice?.icon || '/pwa-192x192.png';
+
+  let swReg: ServiceWorkerRegistration | undefined;
+
+  if ('serviceWorker' in navigator) {
+    try {
+      swReg = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+    } catch (err) {
+      console.warn('[MAHA Notifications] Service worker registration failed, using Browser Notification fallback:', err);
     }
-    const supported = await isSupported();
+  }
+
+  // Immediately show a confirmation notification so the user knows alerts work right away
+  await showNativeBrowserNotification(confirmTitle, confirmBody, confirmIcon, swReg);
+
+  // Attempt FCM token registration; gracefully fall back to Browser Notification API on any failure
+  try {
+    const supported = await isSupported().catch(() => false);
     const app = getFirebaseApp();
-    if (!supported || !app) {
-      return { ok: true, token: `local-web-notif-${Date.now()}` };
+    if (!supported || !app || !FIREBASE_VAPID_KEY || !swReg) {
+      return {
+        ok: true,
+        mode: 'browser-fallback',
+        token: null,
+        message:
+          'Browser Notification Fallback is active — native reminders, water alerts, and live /congrats wishes will fire while MAHA is open.',
+      };
     }
-    const swReg =
-      'serviceWorker' in navigator
-        ? await navigator.serviceWorker.register('/firebase-messaging-sw.js').catch(() => undefined)
-        : undefined;
+
     const messaging: Messaging = getMessaging(app);
     const token = await getToken(messaging, {
       vapidKey: FIREBASE_VAPID_KEY,
       serviceWorkerRegistration: swReg,
     });
+
     if (!token) {
-      return { ok: false, error: 'Could not retrieve FCM push token.' };
+      return {
+        ok: true,
+        mode: 'browser-fallback',
+        token: null,
+        message:
+          'Browser Notification Fallback is active — FCM token was unavailable, so native browser alerts will fire while MAHA is open.',
+      };
     }
+
     const db = getFirebaseDb();
     if (db && uid && !uid.startsWith('demo-') && !uid.startsWith('u_')) {
       await setDoc(
@@ -570,10 +662,23 @@ export async function registerFcmPushToken(
         { merge: true }
       ).catch(() => {});
     }
-    return { ok: true, token };
+
+    return {
+      ok: true,
+      mode: 'fcm',
+      token,
+      message:
+        'FCM Push is active — background and in-app deity reminders are enabled for this device.',
+    };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to register push notifications.';
-    return { ok: false, error: msg };
+    console.warn('[MAHA Notifications] FCM getToken failed, falling back to Browser Notification API:', err);
+    return {
+      ok: true,
+      mode: 'browser-fallback',
+      token: null,
+      message:
+        'Browser Notification Fallback is active — native reminders, water alerts, and live /congrats wishes will fire while MAHA is open.',
+    };
   }
 }
 

@@ -6,7 +6,12 @@ import {
   formatPersonalizedNotification,
   getProfileDisplayName,
 } from './notificationEngine';
-import { selectFallbackFlashModel } from '../services/geminiService';
+import {
+  buildGeminiGenerateUrl,
+  normalizeGeminiModelId,
+  selectFallbackFlashModel,
+  shouldRetryOrFallbackGemini,
+} from '../services/geminiService';
 import {
   buildGoogleCalendarUrl,
   buildICSContent,
@@ -338,10 +343,11 @@ test('getProfileDisplayName resolves saved nickname first, then full name, then 
   assert.equal(getProfileDisplayName(null), 'Amma');
 });
 
-test('selectFallbackFlashModel chooses first available generateContent flash model excluding failed primary', () => {
+test('selectFallbackFlashModel excludes primary 3.8-flash and retired 2.0-flash and normalizes models/ path', () => {
   const chosen = selectFallbackFlashModel(
     [
       { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
       { name: 'models/gemini-pro-vision', supportedGenerationMethods: ['generateContent'] },
       { name: 'models/gemini-flash-embed', supportedGenerationMethods: ['embedContent'] },
       { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent', 'countTokens'] },
@@ -350,8 +356,27 @@ test('selectFallbackFlashModel chooses first available generateContent flash mod
   );
   assert.equal(chosen, 'gemini-flash-latest');
 
+  assert.equal(normalizeGeminiModelId('models/gemini-3.8-flash'), 'gemini-3.8-flash');
+  const url = buildGeminiGenerateUrl('models/gemini-flash-latest', 'test-key');
+  assert.equal(
+    url,
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=test-key'
+  );
+  assert.ok(!url.includes('/models/models/'));
+
+  assert.equal(shouldRetryOrFallbackGemini(503, 'Service unavailable'), true);
+  assert.equal(shouldRetryOrFallbackGemini(429, 'Rate limit'), true);
+  assert.equal(shouldRetryOrFallbackGemini(404, 'Model not found'), true);
+  assert.equal(shouldRetryOrFallbackGemini(500, 'Currently experiencing high demand'), true);
+  assert.equal(shouldRetryOrFallbackGemini(500, 'Model overloaded'), true);
+  assert.equal(shouldRetryOrFallbackGemini(400, 'Model not available'), true);
+  assert.equal(shouldRetryOrFallbackGemini(401, 'API key invalid'), false);
+
   const none = selectFallbackFlashModel(
-    [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }],
+    [
+      { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
+    ],
     'gemini-3.8-flash'
   );
   assert.equal(none, null);

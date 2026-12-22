@@ -190,18 +190,57 @@ function normalizeGeminiApiError(status: number, message?: string): string {
   if (status === 429 || raw.includes('quota') || raw.includes('resource_exhausted')) {
     return 'Your Gemini API key reached its temporary rate limit. Please wait a minute and try again.';
   }
+  if (status === 503 || raw.includes('high demand') || raw.includes('overloaded')) {
+    return 'Gemini is experiencing high demand right now. We retried and checked fallback Flash models — please try again in a moment.';
+  }
   return message?.trim() || CONNECTION_ERROR_MESSAGE;
 }
 
 /**
+ * Normalizes a model identifier so `models/` is never doubled in the REST URL.
+ */
+export function normalizeGeminiModelId(modelId: string): string {
+  return modelId.trim().replace(/^models\//i, '').trim();
+}
+
+export function buildGeminiGenerateUrl(modelId: string, apiKey: string): string {
+  const cleanId = normalizeGeminiModelId(modelId) || GEMINI_PRIMARY_MODEL;
+  return `${GEMINI_BASE_URL}/${encodeURIComponent(cleanId)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+}
+
+/**
+ * Pure predicate deciding whether a failed Gemini response should trigger
+ * a 1.5s retry on the primary model followed by dynamic Flash fallback.
+ */
+export function shouldRetryOrFallbackGemini(status: number, message?: string): boolean {
+  if (status === 503 || status === 429 || status === 404) {
+    return true;
+  }
+  const lower = (message || '').toLowerCase();
+  return (
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('not available') ||
+    lower.includes('no longer available') ||
+    lower.includes('not found') ||
+    lower.includes('is not supported')
+  );
+}
+
+/**
  * Pure selector for dynamic fallback: filters Google's `/v1beta/models` list for
- * models supporting `generateContent` whose name contains `"flash"`.
+ * models supporting `generateContent` whose name contains `"flash"`,
+ * excluding the failed primary model and retired `gemini-2.0-flash`.
  */
 export function selectFallbackFlashModel(
   models: GeminiModelListItem[],
   excludeModel = GEMINI_PRIMARY_MODEL
 ): string | null {
-  const excludeLower = excludeModel.toLowerCase();
+  const excluded = new Set<string>([
+    normalizeGeminiModelId(excludeModel).toLowerCase(),
+    'gemini-3.8-flash',
+    'gemini-2.0-flash',
+  ]);
   const candidates = (models || [])
     .filter(
       (m) =>
@@ -210,8 +249,8 @@ export function selectFallbackFlashModel(
         Array.isArray(m.supportedGenerationMethods) &&
         m.supportedGenerationMethods.includes('generateContent')
     )
-    .map((m) => m.name!.replace(/^models\//i, '').trim())
-    .filter((id) => Boolean(id) && id.toLowerCase() !== excludeLower);
+    .map((m) => normalizeGeminiModelId(m.name!))
+    .filter((id) => Boolean(id) && !excluded.has(id.toLowerCase()));
 
   return candidates[0] ?? null;
 }
@@ -231,6 +270,10 @@ async function discoverAvailableFlashModel(
   }
 }
 
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function callGeminiDirect(
   apiKey: string,
   payload: Record<string, unknown>
@@ -240,29 +283,35 @@ async function callGeminiDirect(
     throw new Error(MISSING_KEY_ERROR);
   }
 
-  const invokeModel = async (model: string) => {
-    const endpoint = `${GEMINI_BASE_URL}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+  const invokeModel = async (modelId: string) => {
+    const cleanModel = normalizeGeminiModelId(modelId);
+    const endpoint = buildGeminiGenerateUrl(cleanModel, trimmedKey);
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     const json = (await res.json().catch(() => ({}))) as GeminiGenerateResponse;
-    return { res, json, model };
+    return { res, json, model: cleanModel };
   };
 
+  // 1. Try primary model (gemini-3.8-flash)
   let attempt = await invokeModel(GEMINI_PRIMARY_MODEL);
-  const errMsgLower = (attempt.json?.error?.message || '').toLowerCase();
-  const isModelUnavailable =
-    attempt.res.status === 404 ||
-    errMsgLower.includes('not found') ||
-    errMsgLower.includes('no longer available') ||
-    errMsgLower.includes('is not supported');
 
-  if (!attempt.res.ok && isModelUnavailable) {
-    const fallbackModel = await discoverAvailableFlashModel(trimmedKey, GEMINI_PRIMARY_MODEL);
-    if (fallbackModel) {
-      attempt = await invokeModel(fallbackModel);
+  if (
+    !attempt.res.ok &&
+    shouldRetryOrFallbackGemini(attempt.res.status, attempt.json?.error?.message)
+  ) {
+    // 2. Wait 1.5s and retry gemini-3.8-flash once
+    await waitMs(1500);
+    attempt = await invokeModel(GEMINI_PRIMARY_MODEL);
+
+    // 3. If it still fails, dynamically discover an available Flash model (excluding 3.8 & retired 2.0)
+    if (!attempt.res.ok) {
+      const fallbackModel = await discoverAvailableFlashModel(trimmedKey, GEMINI_PRIMARY_MODEL);
+      if (fallbackModel) {
+        attempt = await invokeModel(fallbackModel);
+      }
     }
   }
 

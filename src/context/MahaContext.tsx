@@ -82,11 +82,13 @@ import {
   markIncomingWishHandled,
   registerFcmPushToken,
   saveUserDataToFirestore,
+  showNativeBrowserNotification,
   subscribeFirebaseAuth,
   subscribeUnreadIncomingWishes,
   syncAchievementsToFirestore,
   syncCelebrationContactsToFirestore,
   syncEmergencyContactsToFirestore,
+  type PushNotificationMode,
 } from '../services/firebaseClient';
 import {
   formatIncomingWishNotification,
@@ -141,7 +143,8 @@ interface MahaContextValue {
   dismissCelebration: () => void;
   // FCM Push & Daily Pooja
   fcmToken: string | null;
-  enableWebPush: () => Promise<{ ok: boolean; message: string }>;
+  notificationMode: PushNotificationMode;
+  enableWebPush: () => Promise<{ ok: boolean; mode?: PushNotificationMode; message: string }>;
   toggleDailyPoojaItem: (itemId: string) => void;
   // Profile & Preferences
   updateProfile: (patch: Partial<UserProfile>) => void;
@@ -292,6 +295,12 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [fcmToken, setFcmToken] = useState<string | null>(null);
+  const [notificationMode, setNotificationMode] = useState<PushNotificationMode>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      return 'browser-fallback';
+    }
+    return 'inactive';
+  });
   const [isCloudUser, setIsCloudUser] = useState<boolean>(false);
   const [activeCelebration, setActiveCelebration] = useState<CelebrationModalPayload | null>(null);
   const phoneConfirmationRef = useRef<ConfirmationResult | null>(null);
@@ -469,20 +478,11 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           speakWishAloud(formatted, lang, voiceRate);
         }
 
-        if (
-          typeof window !== 'undefined' &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          try {
-            new Notification(heading, {
-              body: formatted,
-              icon: activeDeityTheme.avatarArtwork || '/pwa-192x192.png',
-            });
-          } catch {
-            // Ignore notification errors in restricted frames
-          }
-        }
+        void showNativeBrowserNotification(
+          heading,
+          formatted,
+          activeDeityTheme.avatarArtwork || '/pwa-192x192.png'
+        );
 
         markIncomingWishHandled(uid, wish.id).catch(() => {});
       }
@@ -925,19 +925,21 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const enableWebPush = useCallback(async () => {
     const uid = userData?.profile.uid || 'local';
-    const res = await registerFcmPushToken(uid);
+    const dayTitle = formatDayThemedNotificationTitle(activeDeityTheme);
+    const displayName = getProfileDisplayName(userData?.profile);
+    const res = await registerFcmPushToken(uid, {
+      title: dayTitle,
+      body: `${displayName}, browser notifications are active for your daily reminders & family wishes!`,
+      icon: activeDeityTheme.avatarArtwork || '/pwa-192x192.png',
+    });
     if (res.ok) {
-      setFcmToken(res.token);
-      pushToast(
-        formatDayThemedNotificationTitle(activeDeityTheme),
-        'Web Push notifications enabled for this device!',
-        'success',
-        activeDeityTheme.avatarArtwork
-      );
-      return { ok: true, message: 'Device registered for day-themed Web Push alerts.' };
+      if (res.token) setFcmToken(res.token);
+      setNotificationMode(res.mode);
+      pushToast(dayTitle, res.message, 'success', activeDeityTheme.avatarArtwork);
+      return { ok: true, mode: res.mode, message: res.message };
     }
     return { ok: false, message: res.error };
-  }, [activeDeityTheme, pushToast, userData?.profile.uid]);
+  }, [activeDeityTheme, pushToast, userData?.profile]);
 
   const toggleDailyPoojaItem = useCallback(
     (itemId: string) => {
@@ -1099,16 +1101,11 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-        try {
-          new Notification(dayTitle, {
-            body: formatted,
-            icon: activeDeityTheme.avatarArtwork || '/pwa-192x192.png',
-          });
-        } catch {
-          // ignore browser notification restrictions in iframes
-        }
-      }
+      void showNativeBrowserNotification(
+        dayTitle,
+        formatted,
+        activeDeityTheme.avatarArtwork || '/pwa-192x192.png'
+      );
 
       return formatted;
     },
@@ -2158,6 +2155,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     openCelebration,
     dismissCelebration,
     fcmToken,
+    notificationMode,
     enableWebPush,
     toggleDailyPoojaItem,
     updateProfile,

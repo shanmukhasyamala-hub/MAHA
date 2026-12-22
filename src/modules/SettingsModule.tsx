@@ -60,6 +60,7 @@ export const SettingsModule: React.FC = () => {
     pushToast,
     isCloudUser,
     fcmToken,
+    notificationMode,
     enableWebPush,
     addCelebrationContact,
     updateCelebrationContact,
@@ -478,28 +479,52 @@ export const SettingsModule: React.FC = () => {
               </div>
             </section>
 
-            <section className="maha-card p-6 space-y-3">
-              <h3 className="font-display text-base font-semibold">Phone &amp; Browser Push Alerts (FCM)</h3>
+            <section className="maha-card p-6 space-y-3" data-testid="browser-notifications-card">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-base font-semibold">
+                  Phone &amp; Browser Notifications (FCM + Native Fallback)
+                </h3>
+                <span
+                  data-testid="notification-mode-badge"
+                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md border ${
+                    notificationMode === 'fcm'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : notificationMode === 'browser-fallback'
+                        ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+                        : 'bg-[var(--maha-surface-alt)] text-[var(--maha-text-muted)] border-[var(--maha-border)]'
+                  }`}
+                >
+                  {notificationMode === 'fcm'
+                    ? 'FCM Push Active'
+                    : notificationMode === 'browser-fallback'
+                      ? 'Browser Notification Fallback Active'
+                      : 'Not Enabled Yet'}
+                </span>
+              </div>
               <p className="text-xs text-[var(--maha-text-muted)]">
-                Receive day-themed deity water, medicine, and pooja reminders even when MAHA is minimized.
+                Receive day-themed deity water, medicine, pooja reminders, and live family wishes. Automatically uses Firebase Cloud Messaging (FCM) push and falls back cleanly to standard Browser Notifications when needed.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  data-testid="enable-browser-notifications-btn"
                   disabled={enablingPush}
                   onClick={() => void handleEnablePush()}
                   className="px-3.5 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
                   style={{ backgroundColor: 'var(--deity-accent)' }}
                 >
                   {enablingPush
-                    ? 'Enabling Push...'
-                    : fcmToken
-                      ? 'Web Push Active ✓'
-                      : 'Enable Phone / Browser Push'}
+                    ? 'Enabling Notifications...'
+                    : notificationMode === 'fcm' || fcmToken
+                      ? 'FCM Push Active ✓'
+                      : notificationMode === 'browser-fallback'
+                        ? 'Browser Fallback Active ✓ (Retry FCM)'
+                        : 'Enable Browser Notifications'}
                 </button>
               </div>
               {pushStatus && (
                 <p
+                  data-testid="notification-mode-status"
                   className={`text-xs ${
                     pushStatus.ok
                       ? 'text-emerald-700 dark:text-emerald-300'
