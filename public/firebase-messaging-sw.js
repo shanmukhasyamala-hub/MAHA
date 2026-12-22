@@ -28,6 +28,7 @@ try {
     apiKey: 'AIzaSyCxK0f5d3jaGI6uo5A0l4klbwdY4S2vu2k',
     authDomain: 'maha-7405d.firebaseapp.com',
     projectId: 'maha-7405d',
+    storageBucket: 'maha-7405d.firebasestorage.app',
     messagingSenderId: '1055584008524',
     appId: '1:1055584008524:web:00b668485c897a2c7e77e9',
     measurementId: 'G-QMVHL45TVH',
@@ -45,8 +46,8 @@ try {
       data: payload.data || {},
     });
   });
-} catch {
-  // Fallback web push listener if compat scripts fail offline
+} catch (err) {
+  console.warn('FCM Service Worker init fallback:', err);
 }
 
 self.addEventListener('push', (event) => {
@@ -63,7 +64,7 @@ self.addEventListener('push', (event) => {
         badge: '/pwa-192x192.png',
       })
     );
-  } catch {
+  } catch (err) {
     // Ignore malformed push payload
   }
 });
