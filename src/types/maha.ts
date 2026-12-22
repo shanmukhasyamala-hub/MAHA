@@ -537,6 +537,18 @@ export interface CelebrationModalPayload {
   milestonePoints?: number;
 }
 
+export interface IncomingWish {
+  id: string;
+  senderName: string;
+  optionalMessage?: string;
+  milestoneTitle: string;
+  dayThemeKey: string;
+  celebrationId?: string;
+  createdAt: string;
+  read: boolean;
+  spoken: boolean;
+}
+
 export interface MahaUserData {
   profile: UserProfile;
   healthReports: HealthReport[];

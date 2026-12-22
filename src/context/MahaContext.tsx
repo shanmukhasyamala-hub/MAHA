@@ -78,13 +78,21 @@ import {
   firebaseVerifyPhoneOtp,
   listenForegroundFcm,
   loadUserDataFromFirestore,
+  markIncomingWishHandled,
   registerFcmPushToken,
   saveUserDataToFirestore,
   subscribeFirebaseAuth,
+  subscribeUnreadIncomingWishes,
   syncAchievementsToFirestore,
   syncCelebrationContactsToFirestore,
   syncEmergencyContactsToFirestore,
 } from '../services/firebaseClient';
+import {
+  formatIncomingWishNotification,
+  resolveDayThemeKey,
+  sendAutomaticCelebrationEmails,
+} from '../utils/celebrationEmail';
+import type { IncomingWish } from '../types/maha';
 
 export interface ToastNotice {
   id: string;
@@ -137,6 +145,10 @@ interface MahaContextValue {
   // Profile & Preferences
   updateProfile: (patch: Partial<UserProfile>) => void;
   updatePreferences: (patch: Partial<UserPreferences>) => void;
+  saveProfileAndLocale: (
+    profilePatch: Partial<UserProfile>,
+    preferencesPatch?: Partial<UserPreferences>
+  ) => Promise<void>;
   // Interconnected Actions
   logWaterGlass: (delta: number) => void;
   addMedicine: (med: Omit<Medicine, 'id' | 'createdAt'>) => void;
@@ -282,6 +294,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isCloudUser, setIsCloudUser] = useState<boolean>(false);
   const [activeCelebration, setActiveCelebration] = useState<CelebrationModalPayload | null>(null);
   const phoneConfirmationRef = useRef<ConfirmationResult | null>(null);
+  const handledWishIdsRef = useRef<Set<string>>(new Set());
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -397,7 +410,97 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUserData((prev) => (prev ? updater(prev) : prev));
   }, []);
 
-  // Helper to apply Shakti Points cleanly and trigger Celebration Modal on badge/milestone unlock
+  // Helper to speak text with best available Telugu / Indian English voice
+  const speakWishAloud = useCallback(
+    (text: string, lang: UserProfile['notificationLanguage'], rate = 1.0) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(text);
+        const targetLocale = getSpeechLocaleForNotification(lang);
+        utt.lang = targetLocale;
+        utt.rate = rate;
+        const voices = window.speechSynthesis.getVoices?.() ?? [];
+        const preferredVoice =
+          voices.find((v) => v.lang.toLowerCase() === targetLocale.toLowerCase()) ||
+          voices.find((v) =>
+            lang === 'te'
+              ? v.lang.toLowerCase().startsWith('te')
+              : v.lang.toLowerCase().startsWith('en-in')
+          ) ||
+          voices.find((v) => v.lang.toLowerCase().includes('in'));
+        if (preferredVoice) {
+          utt.voice = preferredVoice;
+        }
+        window.speechSynthesis.speak(utt);
+      } catch {
+        // Ignore speech synthesis errors in unsupported or headless browsers
+      }
+    },
+    []
+  );
+
+  // Real-time Firestore listener for two-way family congratulations (`users/{uid}/incomingWishes`)
+  useEffect(() => {
+    const uid = userData?.profile.uid;
+    if (!uid || !isCloudUser) return;
+
+    const handleIncomingWishes = (wishes: IncomingWish[]) => {
+      const profile = userData.profile;
+      const lang = profile.notificationLanguage || 'te-rom';
+      const voiceEnabled = profile.preferences.voiceNotifications;
+      const voiceRate = profile.preferences.voiceRate ?? 1.0;
+
+      for (const wish of wishes) {
+        if (handledWishIdsRef.current.has(wish.id)) continue;
+        handledWishIdsRef.current.add(wish.id);
+
+        const formatted = formatIncomingWishNotification({
+          senderName: wish.senderName,
+          optionalMessage: wish.optionalMessage,
+          language: lang,
+        });
+        const heading = `${activeDeityTheme.notificationTitle} · Family Wishes`;
+
+        pushToast(heading, formatted, 'success', activeDeityTheme.avatarArtwork);
+
+        if (voiceEnabled) {
+          speakWishAloud(formatted, lang, voiceRate);
+        }
+
+        if (
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          try {
+            new Notification(heading, {
+              body: formatted,
+              icon: activeDeityTheme.avatarArtwork || '/pwa-192x192.png',
+            });
+          } catch {
+            // Ignore notification errors in restricted frames
+          }
+        }
+
+        markIncomingWishHandled(uid, wish.id).catch(() => {});
+      }
+    };
+
+    const unsub = subscribeUnreadIncomingWishes(uid, handleIncomingWishes);
+    return () => {
+      if (unsub) unsub();
+    };
+  }, [
+    activeDeityTheme.avatarArtwork,
+    activeDeityTheme.notificationTitle,
+    isCloudUser,
+    pushToast,
+    speakWishAloud,
+    userData?.profile,
+  ]);
+
+  // Helper to apply Shakti Points cleanly, trigger Celebration Modal & auto-send Resend milestone emails
   const applyShaktiReward = useCallback(
     (
       prev: MahaUserData,
@@ -408,6 +511,11 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = awardShaktiPoints(prev, action, label, todayISO);
       const uid = prev.profile.uid;
       const isCloud = isCloudUser;
+      const contacts = prev.celebrationContacts ?? [];
+      const memberName =
+        prev.profile.notificationName || prev.profile.nickname || prev.profile.name || 'Maha';
+      const notificationLanguage = prev.profile.notificationLanguage || 'te-rom';
+      const dayThemeKey = resolveDayThemeKey(activeDeityTheme.dayIndex);
 
       queueMicrotask(() => {
         if (isCloud) {
@@ -415,6 +523,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         if (res.newlyUnlockedBadges.length > 0) {
           const badge = res.newlyUnlockedBadges[0];
+          const badgeTitle = `${badge.name} Badge`;
           setActiveCelebration({
             kind: 'badge',
             title: `${badge.name} Unlocked!`,
@@ -425,7 +534,32 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
             badgeName: badge.name,
             badgeSymbol: badge.symbol,
           });
+          const canShareBadge = res.nextAchievements.shareableBadges.includes(badge.id);
+          if (canShareBadge && contacts.length > 0) {
+            sendAutomaticCelebrationEmails({
+              userId: uid,
+              contacts,
+              memberName,
+              milestoneTitle: badgeTitle,
+              points: res.nextAchievements.totalPoints,
+              dayThemeKey,
+              notificationLanguage,
+              cheerDocId: makeId('cheer_badge'),
+            })
+              .then((emailRes) => {
+                if (emailRes.ok && emailRes.sentCount > 0) {
+                  pushToast(
+                    'Family Cheer Squad Notified ✉️',
+                    `Sent day-themed celebration email to ${emailRes.sentCount} loved one${emailRes.sentCount > 1 ? 's' : ''}.`,
+                    'success',
+                    activeDeityTheme.avatarArtwork
+                  );
+                }
+              })
+              .catch(() => {});
+          }
         } else if (res.newlyReachedMilestone !== null) {
+          const milestoneTitle = `${res.newlyReachedMilestone} Shakti Points Milestone`;
           setActiveCelebration({
             kind: 'milestone',
             title: `${res.newlyReachedMilestone} Shakti Points Milestone!`,
@@ -434,6 +568,29 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
             totalPoints: res.nextAchievements.totalPoints,
             milestonePoints: res.newlyReachedMilestone,
           });
+          if (contacts.length > 0) {
+            sendAutomaticCelebrationEmails({
+              userId: uid,
+              contacts,
+              memberName,
+              milestoneTitle,
+              points: res.nextAchievements.totalPoints,
+              dayThemeKey,
+              notificationLanguage,
+              cheerDocId: makeId('cheer_ms'),
+            })
+              .then((emailRes) => {
+                if (emailRes.ok && emailRes.sentCount > 0) {
+                  pushToast(
+                    'Family Cheer Squad Notified ✉️',
+                    `Sent day-themed milestone email to ${emailRes.sentCount} loved one${emailRes.sentCount > 1 ? 's' : ''}.`,
+                    'success',
+                    activeDeityTheme.avatarArtwork
+                  );
+                }
+              })
+              .catch(() => {});
+          }
         } else {
           pushToast(
             `+${res.pointsAwarded} Shakti Points ✦`,
@@ -449,7 +606,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         achievements: res.nextAchievements,
       };
     },
-    [activeDeityTheme.avatarArtwork, isCloudUser, pushToast]
+    [activeDeityTheme.avatarArtwork, activeDeityTheme.dayIndex, isCloudUser, pushToast]
   );
 
   // Auth Handlers (Firebase Spark Plan + Graceful Local Demo Fallback)
@@ -845,6 +1002,38 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }));
     },
     [mutate]
+  );
+
+  const saveProfileAndLocale = useCallback(
+    async (
+      profilePatch: Partial<UserProfile>,
+      preferencesPatch?: Partial<UserPreferences>
+    ): Promise<void> => {
+      let nextSnapshot: MahaUserData | null = null;
+      setUserData((prev) => {
+        if (!prev) return prev;
+        const next: MahaUserData = {
+          ...prev,
+          profile: {
+            ...prev.profile,
+            ...profilePatch,
+            preferences: {
+              ...prev.profile.preferences,
+              ...(preferencesPatch ?? {}),
+            },
+          },
+        };
+        nextSnapshot = next;
+        saveUserData(next.profile.uid, next);
+        return next;
+      });
+      if (isCloudUser && nextSnapshot) {
+        const snap = nextSnapshot as MahaUserData;
+        await saveUserDataToFirestore(snap.profile.uid, snap).catch(() => {});
+      }
+      pushToast('Profile updated!', 'Your profile & household locale changes have been saved.', 'success');
+    },
+    [isCloudUser, pushToast]
   );
 
   // Notification Trigger (strictly uses isolated notificationLanguage + Day-Themed Deity Heading!)
@@ -1966,6 +2155,7 @@ export const MahaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     toggleDailyPoojaItem,
     updateProfile,
     updatePreferences,
+    saveProfileAndLocale,
     logWaterGlass,
     addMedicine,
     updateMedicine,

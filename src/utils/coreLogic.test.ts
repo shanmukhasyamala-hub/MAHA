@@ -23,6 +23,13 @@ import {
   SHAKTI_POINTS_AWARD,
   validateEmergencyContacts,
 } from './shaktiEngine';
+import {
+  buildCongratsReplyUrl,
+  formatIncomingWishNotification,
+  parseDayThemeKey,
+  resolveDayThemeKey,
+} from './celebrationEmail';
+import { buildCelebrationEmailHtml, resolveEmailTheme } from '../../api/send-celebration-email';
 
 test('7-day automatic deity theme cycle maps all 7 days and notification headers accurately', () => {
   // Monday (2026-12-21 is Monday)
@@ -236,4 +243,80 @@ test('Family Cheer Squad formats isolated Notification Language messages and 1-t
   assert.match(share.smsUrl || '', /^sms:\+919848012345\?body=/);
   assert.match(share.emailUrl || '', /^mailto:srinivas%40example\.com\?subject=/);
 });
+
+test('Incoming family congratulations format strictly in Roman Telugu, Telugu Script, or English', () => {
+  assert.equal(
+    formatIncomingWishNotification({
+      senderName: 'Chintalli',
+      optionalMessage: 'Proud of you Amma!',
+      language: 'te-rom',
+    }),
+    'Chintalli niku congrats cheppindhi! Proud of you Amma!'
+  );
+  assert.equal(
+    formatIncomingWishNotification({
+      senderName: 'Chintalli',
+      language: 'te-rom',
+    }),
+    'Chintalli niku congrats cheppindhi!'
+  );
+  assert.equal(
+    formatIncomingWishNotification({
+      senderName: 'చింతల్లి',
+      optionalMessage: 'చాలా గర్వంగా ఉంది!',
+      language: 'te',
+    }),
+    'చింతల్లి నీకు కంగ్రాట్స్ చెప్పింది! చాలా గర్వంగా ఉంది!'
+  );
+  assert.equal(
+    formatIncomingWishNotification({
+      senderName: 'Srinivas',
+      optionalMessage: 'Keep going!',
+      language: 'en',
+    }),
+    'Srinivas congratulated you! Keep going!'
+  );
+});
+
+test('Resend 7-day deity celebration email HTML renders all 7 days, CTA link, and escapes unsafe markup', () => {
+  const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  for (const day of days) {
+    const th = resolveEmailTheme(day);
+    assert.ok(th.deityName.length > 0);
+    assert.ok(th.blessingHeader.length > 0);
+    assert.equal(resolveDayThemeKey(parseDayThemeKey(day)), day);
+  }
+
+  const replyUrl = buildCongratsReplyUrl({
+    appUrl: 'https://maha-companion.vercel.app/',
+    userId: 'uid_123',
+    cheerDocId: 'cheer_99',
+    contactName: 'Chintalli',
+    notificationLanguage: 'te-rom',
+    milestoneTitle: 'Jala Lakshmi Badge',
+    dayThemeKey: 'friday',
+    memberName: 'Maha Amma',
+    points: 255,
+  });
+  assert.match(replyUrl, /^https:\/\/maha-companion\.vercel\.app\/congrats\?/);
+  assert.match(replyUrl, /uid=uid_123/);
+  assert.match(replyUrl, /from=Chintalli/);
+  assert.match(replyUrl, /day=friday/);
+
+  const email = buildCelebrationEmailHtml({
+    memberName: 'Maha <script>alert(1)</script>',
+    milestoneTitle: 'Jala Lakshmi & 250 Shakti',
+    points: 255,
+    dayThemeKey: 'friday',
+    notificationLanguage: 'te-rom',
+    congratsUrl: replyUrl,
+  });
+  assert.match(email.subject, /Shakti/i);
+  assert.match(email.html, /Sri Mahalakshmi Namostute/);
+  assert.match(email.html, /Shukravaram/);
+  assert.match(email.html, /Congratulate Maha &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(email.html, /<script>alert\(1\)<\/script>/);
+  assert.match(email.html, /255 Shakti Points/);
+});
+
 

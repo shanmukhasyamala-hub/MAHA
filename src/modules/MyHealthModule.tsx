@@ -22,6 +22,7 @@ type HealthTab = 'medicines' | 'appointments' | 'reports' | 'wellness' | 'skinha
 export const MyHealthModule: React.FC = () => {
   const {
     userData,
+    geminiKey,
     addMedicine,
     updateMedicine,
     deleteMedicine,
@@ -173,10 +174,20 @@ export const MyHealthModule: React.FC = () => {
       pushToast('Consent Required', 'Please check the consent box before requesting an AI report summary.', 'warning');
       return;
     }
+    if (!geminiKey) {
+      pushToast(
+        'Gemini API Key Needed',
+        'Please save your personal Gemini API key in Settings → AI Companion to analyze reports.',
+        'warning'
+      );
+      setActiveModule('settings');
+      return;
+    }
     setAnalyzingId(report.id);
     try {
       const base64 = report.fileDataUrl?.includes(',') ? report.fileDataUrl.split(',')[1] : undefined;
       const result = await analyzeMedicalReportWithAI({
+        apiKey: geminiKey,
         reportTitle: report.title,
         base64,
         mimeType: report.fileType,

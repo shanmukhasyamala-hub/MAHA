@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useMaha } from '../context/MahaContext';
 import { buildCheerShareLinks, formatCheerSquadMessage } from '../utils/shaktiEngine';
+import { resolveDayThemeKey, sendAutomaticCelebrationEmails } from '../utils/celebrationEmail';
 
 export const CelebrationModal: React.FC = () => {
   const {
@@ -18,12 +19,16 @@ export const CelebrationModal: React.FC = () => {
     activeCelebration,
     dismissCelebration,
     setActiveModule,
+    pushToast,
   } = useMaha();
 
   const [customMessage, setCustomMessage] = useState('');
+  const [sendingResend, setSendingResend] = useState(false);
+  const [resendFeedback, setResendFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     if (!activeCelebration || !userData) return;
+    setResendFeedback(null);
     const { profile } = userData;
     const msg = formatCheerSquadMessage({
       language: profile.notificationLanguage,
@@ -39,7 +44,40 @@ export const CelebrationModal: React.FC = () => {
   if (!activeCelebration || !userData) return null;
 
   const enabledSquad = (userData.celebrationContacts ?? []).filter((c) => c.enabled);
+  const enabledWithEmails = enabledSquad.filter((c) => Boolean(c.email?.trim()));
   const subject = `Celebrate with ${userData.profile.nickname || userData.profile.name} on MAHA!`;
+
+  const handleSendResendEmails = async () => {
+    setSendingResend(true);
+    setResendFeedback(null);
+    const res = await sendAutomaticCelebrationEmails({
+      userId: userData.profile.uid,
+      contacts: enabledWithEmails,
+      memberName:
+        userData.profile.notificationName ||
+        userData.profile.nickname ||
+        userData.profile.name ||
+        'Maha',
+      milestoneTitle: activeCelebration.badgeName || activeCelebration.title,
+      points: activeCelebration.totalPoints,
+      dayThemeKey: resolveDayThemeKey(activeDeityTheme.dayIndex),
+      notificationLanguage: userData.profile.notificationLanguage,
+      cheerDocId: `cheer_${Date.now()}`,
+    });
+    setSendingResend(false);
+    if (res.ok && res.sentCount > 0) {
+      const msg = `Day-themed celebration email sent to ${res.sentCount} loved one${res.sentCount > 1 ? 's' : ''}!`;
+      setResendFeedback({ ok: true, text: msg });
+      pushToast('Celebration Email Sent ✉️', msg, 'success', activeDeityTheme.avatarArtwork);
+    } else {
+      setResendFeedback({
+        ok: false,
+        text:
+          res.error ||
+          'Add RESEND_API_KEY in Vercel environment variables to enable automatic Resend emails.',
+      });
+    }
+  };
 
   return (
     <div
@@ -201,6 +239,35 @@ export const CelebrationModal: React.FC = () => {
                     </div>
                   );
                 })}
+              </div>
+            )}
+            {enabledWithEmails.length > 0 && (
+              <div className="pt-1 space-y-2">
+                <button
+                  type="button"
+                  disabled={sendingResend}
+                  onClick={() => void handleSendResendEmails()}
+                  className="w-full py-2.5 px-3.5 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  style={{ backgroundColor: 'var(--deity-active-pill)' }}
+                >
+                  <Mail className="w-4 h-4" />
+                  <span>
+                    {sendingResend
+                      ? 'Sending Day-Themed Email...'
+                      : `Send Day-Themed Email to ${enabledWithEmails.length} Loved One${enabledWithEmails.length > 1 ? 's' : ''} (Resend)`}
+                  </span>
+                </button>
+                {resendFeedback && (
+                  <p
+                    className={`text-[11px] font-medium px-3 py-2 rounded-lg ${
+                      resendFeedback.ok
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    }`}
+                  >
+                    {resendFeedback.text}
+                  </p>
+                )}
               </div>
             )}
           </div>

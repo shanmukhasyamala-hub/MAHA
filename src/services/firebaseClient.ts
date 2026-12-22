@@ -20,6 +20,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -27,8 +28,11 @@ import {
   getDocs,
   getFirestore,
   onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
+  updateDoc,
+  where,
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -36,6 +40,7 @@ import { getMessaging, getToken, isSupported, onMessage, type Messaging } from '
 import type {
   CelebrationContact,
   EmergencyContact,
+  IncomingWish,
   MahaUserData,
   ShaktiAchievements,
 } from '../types/maha';
@@ -365,6 +370,124 @@ export async function syncAchievementsToFirestore(
     );
   } catch {
     // Non-blocking sync
+  }
+}
+
+/**
+ * Public two-way congratulations submission from `/congrats` (no login required).
+ * Writes a validated wish document to `users/{uid}/incomingWishes/{wishId}`.
+ */
+export async function submitPublicCongratsWish(
+  uid: string,
+  payload: {
+    senderName: string;
+    optionalMessage?: string;
+    milestoneTitle: string;
+    dayThemeKey: string;
+    celebrationId?: string;
+  }
+): Promise<{ ok: true; wishId: string; localOnly?: boolean } | { ok: false; error: string }> {
+  const cleanUid = uid.trim();
+  const senderName = payload.senderName.trim().slice(0, 80);
+  const optionalMessage = (payload.optionalMessage || '').trim().slice(0, 280);
+  const milestoneTitle = payload.milestoneTitle.trim().slice(0, 140) || 'Shakti Milestone';
+  const dayThemeKey = payload.dayThemeKey.trim().slice(0, 24) || 'friday';
+  const celebrationId = (payload.celebrationId || '').trim().slice(0, 80);
+
+  if (!senderName) {
+    return { ok: false, error: 'Please enter your name so they know who sent the wishes.' };
+  }
+
+  // Graceful local fallback for demo or preview links without a real cloud UID
+  if (!cleanUid || cleanUid === 'demo' || cleanUid.startsWith('demo-') || cleanUid.startsWith('u_')) {
+    return { ok: true, wishId: `local_wish_${Date.now()}`, localOnly: true };
+  }
+
+  const db = getFirebaseDb();
+  if (!db) {
+    return { ok: false, error: 'Cloud connection is currently unavailable. Please try again.' };
+  }
+
+  try {
+    const colRef = collection(db, 'users', cleanUid, 'incomingWishes');
+    const docRef = await addDoc(colRef, {
+      senderName,
+      optionalMessage,
+      milestoneTitle,
+      dayThemeKey,
+      celebrationId,
+      createdAt: new Date().toISOString(),
+      read: false,
+      spoken: false,
+    });
+    return { ok: true, wishId: docRef.id };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to send your wishes right now.';
+    if (msg.toLowerCase().includes('permission')) {
+      return {
+        ok: false,
+        error: 'Wishes could not be delivered yet. Make sure updated Firestore rules are deployed for incomingWishes.',
+      };
+    }
+    return { ok: false, error: msg };
+  }
+}
+
+/**
+ * Real-time listener for unread family congratulations (`users/{uid}/incomingWishes` where `read == false`).
+ */
+export function subscribeUnreadIncomingWishes(
+  uid: string,
+  onWishes: (wishes: IncomingWish[]) => void
+): Unsubscribe | null {
+  const db = getFirebaseDb();
+  if (!db || !uid || uid.startsWith('demo-') || uid.startsWith('u_')) return null;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'incomingWishes'),
+      where('read', '==', false)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list: IncomingWish[] = snap.docs.map((d) => {
+          const data = d.data() as Partial<IncomingWish>;
+          return {
+            id: d.id,
+            senderName: String(data.senderName || 'Family'),
+            optionalMessage: typeof data.optionalMessage === 'string' ? data.optionalMessage : '',
+            milestoneTitle: String(data.milestoneTitle || 'Shakti Milestone'),
+            dayThemeKey: String(data.dayThemeKey || 'friday'),
+            celebrationId: typeof data.celebrationId === 'string' ? data.celebrationId : '',
+            createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
+            read: Boolean(data.read),
+            spoken: Boolean(data.spoken),
+          };
+        });
+        if (list.length > 0) {
+          onWishes(list);
+        }
+      },
+      () => {
+        // Silently ignore permission errors if rules haven't been published yet
+      }
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function markIncomingWishHandled(uid: string, wishId: string): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db || !uid || !wishId || uid.startsWith('demo-') || uid.startsWith('u_')) return;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'incomingWishes', wishId), {
+      read: true,
+      spoken: true,
+      handledAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking update
   }
 }
 

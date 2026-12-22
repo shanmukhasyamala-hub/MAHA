@@ -20,6 +20,7 @@ import { FamilyConnectModule } from './modules/FamilyConnectModule';
 import { DiaryModule } from './modules/DiaryModule';
 import { DocumentsModule } from './modules/DocumentsModule';
 import { SettingsModule } from './modules/SettingsModule';
+import { CongratsReplyPage } from './components/CongratsReplyPage';
 
 const MahaAppContent: React.FC = () => {
   const { isAuthenticated, userData, activeModule } = useMaha();
@@ -91,6 +92,14 @@ const MahaAppContent: React.FC = () => {
 };
 
 export default function App() {
+  const isCongratsRoute =
+    typeof window !== 'undefined' &&
+    /^\/congrats\/?$/i.test(window.location.pathname);
+
+  if (isCongratsRoute) {
+    return <CongratsReplyPage />;
+  }
+
   return (
     <MahaProvider>
       <MahaAppContent />

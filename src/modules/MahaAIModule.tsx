@@ -28,6 +28,8 @@ const STARTER_PROMPTS = [
 export const MahaAIModule: React.FC = () => {
   const {
     userData,
+    geminiKey,
+    setActiveModule,
     appendChatMessage,
     updateChatActionStatus,
     executeConfirmedAIAction,
@@ -77,6 +79,7 @@ export const MahaAIModule: React.FC = () => {
 
     try {
       const result = await sendMahaAssistantMessage({
+        apiKey: geminiKey,
         userPrompt: prompt,
         userData,
         attachment: currentAttachment ?? undefined,
@@ -169,6 +172,26 @@ export const MahaAIModule: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Friendly BYOK Prompt when no Gemini API Key is saved yet */}
+      {!geminiKey && (
+        <div
+          data-testid="missing-gemini-key-banner"
+          className="maha-card-gold p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <p className="text-[var(--maha-text)] leading-relaxed">
+            <strong>Connect your personal Gemini API Key:</strong> Paste your free Google AI Studio key in Settings to activate MAHA AI chat, voice actions, meal nutrition estimates, and medical report summaries.
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveModule('settings')}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold text-white whitespace-nowrap shrink-0 cursor-pointer"
+            style={{ backgroundColor: 'var(--deity-active-pill)' }}
+          >
+            Open Settings → AI Companion
+          </button>
+        </div>
+      )}
 
       {/* Active TTS Playback Bar */}
       {voice.isSpeaking && (

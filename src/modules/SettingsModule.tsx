@@ -1,13 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Camera,
   CheckCircle2,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
   HeartHandshake,
+  KeyRound,
   Moon,
   Palette,
+  Pencil,
   Plus,
+  Save,
   Share2,
   Shield,
   Sparkles,
@@ -15,15 +22,18 @@ import {
   Trash2,
   User,
   Volume2,
+  X,
 } from 'lucide-react';
 import { useMaha } from '../context/MahaContext';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { testGeminiConnection } from '../services/geminiService';
+import { compressImageToBase64 } from '../services/firebaseClient';
 import type {
   AppLanguage,
   DayOfWeekIndex,
   FontSizeScale,
   NotificationLanguage,
+  UserProfile,
 } from '../types/maha';
 import { DEITY_THEMES, DEITY_WEEK_ORDER } from '../utils/deityThemes';
 import { calculateAge } from '../utils/healthLogic';
@@ -38,8 +48,12 @@ export const SettingsModule: React.FC = () => {
   const {
     userData,
     activeDeityTheme,
+    geminiKey,
+    saveGeminiKey,
+    removeGeminiKey,
     updateProfile,
     updatePreferences,
+    saveProfileAndLocale,
     triggerPersonalizedNotification,
     exportAllUserDataJSON,
     deleteAccount,
@@ -54,6 +68,8 @@ export const SettingsModule: React.FC = () => {
   } = useMaha();
 
   const [tab, setTab] = useState<SettingsTab>('theme');
+  const [keyInput, setKeyInput] = useState(geminiKey);
+  const [showKey, setShowKey] = useState(false);
   const [testingAI, setTestingAI] = useState(false);
   const [aiStatus, setAiStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [enablingPush, setEnablingPush] = useState(false);
@@ -64,14 +80,41 @@ export const SettingsModule: React.FC = () => {
   const [squadPhone, setSquadPhone] = useState('');
   const [squadEmail, setSquadEmail] = useState('');
 
+  // Profile Edit / Save / Cancel state
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftNickname, setDraftNickname] = useState('');
+  const [draftDob, setDraftDob] = useState('');
+  const [draftWeatherCity, setDraftWeatherCity] = useState('');
+  const [draftDiet, setDraftDiet] = useState<UserProfile['dietaryPreference']>('vegetarian');
+  const [draftAllergies, setDraftAllergies] = useState('');
+  const [draftAvatar, setDraftAvatar] = useState('');
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const firebaseStatus = getFirebaseEnvStatus();
+
+  useEffect(() => {
+    setKeyInput(geminiKey);
+  }, [geminiKey]);
+
+  useEffect(() => {
+    if (!userData || isEditingProfile) return;
+    setDraftName(userData.profile.name);
+    setDraftNickname(userData.profile.nickname);
+    setDraftDob(userData.profile.dateOfBirth);
+    setDraftWeatherCity(userData.profile.preferences.weatherCity);
+    setDraftDiet(userData.profile.dietaryPreference);
+    setDraftAllergies(userData.profile.allergies.join(', '));
+    setDraftAvatar(userData.profile.profileImage || '');
+  }, [userData, isEditingProfile]);
 
   if (!userData) return null;
 
   const { profile } = userData;
   const prefs = profile.preferences;
-  const age = calculateAge(profile.dateOfBirth);
+  const displayedAge = calculateAge(isEditingProfile ? draftDob : profile.dateOfBirth);
 
   const notifName = profile.notificationName || profile.nickname || profile.name;
   const waterPreview = formatPersonalizedNotification({
@@ -95,16 +138,113 @@ export const SettingsModule: React.FC = () => {
     params: { poojaName: 'Sandhya Deepam' },
   });
 
+  const handleSaveKey = () => {
+    const trimmed = keyInput.trim();
+    if (!trimmed) {
+      setAiStatus({ ok: false, message: 'Please paste your Gemini API key before saving.' });
+      return;
+    }
+    saveGeminiKey(trimmed);
+    setAiStatus({
+      ok: true,
+      message: 'API key saved locally on this device (isolated to your account).',
+    });
+    pushToast('Gemini Key Saved', 'Your personal Gemini API key is saved privately on this device.', 'success');
+  };
+
+  const handleRemoveKey = () => {
+    removeGeminiKey();
+    setKeyInput('');
+    setShowKey(false);
+    setAiStatus({
+      ok: true,
+      message: 'API key removed from this device.',
+    });
+    pushToast('Gemini Key Removed', 'Your saved Gemini API key has been cleared from this browser.', 'accent');
+  };
+
   const handleTestAI = async () => {
+    const activeKey = keyInput.trim() || geminiKey.trim();
+    if (!activeKey) {
+      setAiStatus({
+        ok: false,
+        message: 'Please paste and save your Gemini API key first to test the connection.',
+      });
+      return;
+    }
     setTestingAI(true);
     setAiStatus(null);
-    const res = await testGeminiConnection();
+    const res = await testGeminiConnection(activeKey);
     if (res.ok) {
+      if (keyInput.trim() && keyInput.trim() !== geminiKey) {
+        saveGeminiKey(keyInput.trim());
+      }
       setAiStatus({ ok: true, message: res.message });
     } else {
       setAiStatus({ ok: false, message: res.error });
     }
     setTestingAI(false);
+  };
+
+  const handleStartEditProfile = () => {
+    setDraftName(profile.name);
+    setDraftNickname(profile.nickname);
+    setDraftDob(profile.dateOfBirth);
+    setDraftWeatherCity(prefs.weatherCity);
+    setDraftDiet(profile.dietaryPreference);
+    setDraftAllergies(profile.allergies.join(', '));
+    setDraftAvatar(profile.profileImage || '');
+    setIsEditingProfile(true);
+  };
+
+  const handleCancelEditProfile = () => {
+    setDraftName(profile.name);
+    setDraftNickname(profile.nickname);
+    setDraftDob(profile.dateOfBirth);
+    setDraftWeatherCity(prefs.weatherCity);
+    setDraftDiet(profile.dietaryPreference);
+    setDraftAllergies(profile.allergies.join(', '));
+    setDraftAvatar(profile.profileImage || '');
+    setIsEditingProfile(false);
+  };
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageToBase64(file, 260, 0.78);
+      setDraftAvatar(compressed);
+    } catch {
+      pushToast('Photo Error', 'Could not read the selected image file.', 'warning');
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedName = draftName.trim() || profile.name;
+    const cleanedNick = draftNickname.trim() || cleanedName.split(' ')[0];
+    const cleanedCity = draftWeatherCity.trim() || 'Hyderabad';
+    const cleanedAllergies = draftAllergies
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    setSavingProfile(true);
+    await saveProfileAndLocale(
+      {
+        name: cleanedName,
+        nickname: cleanedNick,
+        dateOfBirth: draftDob,
+        dietaryPreference: draftDiet,
+        allergies: cleanedAllergies,
+        profileImage: draftAvatar,
+      },
+      {
+        weatherCity: cleanedCity,
+      }
+    );
+    setSavingProfile(false);
+    setIsEditingProfile(false);
   };
 
   const handleEnablePush = async () => {
@@ -662,23 +802,98 @@ export const SettingsModule: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: AI COMPANION */}
+      {/* TAB 3: AI COMPANION (BYOK GEMINI API KEY — NO MODEL DROPDOWN) */}
       {tab === 'ai' && (
         <section className="max-w-2xl maha-card p-6 space-y-5">
-          <div>
-            <h2 className="font-display text-xl font-semibold">MAHA AI Companion</h2>
-            <p className="text-xs text-[var(--maha-text-muted)] mt-1">
-              Status:{' '}
-              <strong className="text-emerald-700 dark:text-emerald-400">
-                Ready for Chat, Medical Summaries &amp; Meal Nutrition
-              </strong>
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-semibold flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-[var(--deity-accent)]" />
+                <span>MAHA AI Companion (Bring Your Own Key)</span>
+              </h2>
+              <p className="text-xs text-[var(--maha-text-muted)] mt-1">
+                Status:{' '}
+                {geminiKey ? (
+                  <strong className="text-emerald-700 dark:text-emerald-400">
+                    Connected (Saved privately on this device)
+                  </strong>
+                ) : (
+                  <strong className="text-amber-700 dark:text-amber-400">
+                    Not connected yet — add your Gemini API key below
+                  </strong>
+                )}
+              </p>
+            </div>
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--deity-accent)] hover:underline"
+            >
+              <span>Get a free Gemini API key</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
           </div>
 
           <div className="space-y-4">
-            <p className="text-sm text-[var(--maha-text-muted)] leading-relaxed">
-              MAHA AI is automatically set up on the server so every family member can chat in English, Telugu, or Roman Telugu, analyze uploaded meal photos, and review medical reports without extra configuration.
+            <p className="text-xs text-[var(--maha-text-muted)] leading-relaxed">
+              Connect your own Google Gemini API key to chat with MAHA AI in English, Telugu, or Roman Telugu, analyze uploaded meal photos, and get plain-language summaries of medical reports. Your key stays strictly in this browser&apos;s <code className="font-mono-num">localStorage</code> isolated to your account — it is never saved to Firestore or logged.
             </p>
+
+            <div>
+              <label htmlFor="gemini-api-key-input" className="block text-xs font-semibold mb-1.5">
+                Your Personal Gemini API Key
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  id="gemini-api-key-input"
+                  data-testid="gemini-api-key-input"
+                  type={showKey ? 'text' : 'password'}
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  placeholder="AIzaSy..."
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full pl-3.5 pr-11 py-2.5 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm font-mono-num"
+                />
+                <button
+                  type="button"
+                  aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                  onClick={() => setShowKey((prev) => !prev)}
+                  className="absolute right-2.5 p-1.5 rounded-lg text-[var(--maha-text-muted)] hover:text-[var(--maha-text)] hover:bg-[var(--maha-surface-alt)] cursor-pointer"
+                >
+                  {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handleSaveKey}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                style={{ backgroundColor: 'var(--deity-accent)' }}
+              >
+                Save Key
+              </button>
+              <button
+                type="button"
+                disabled={testingAI}
+                onClick={() => void handleTestAI()}
+                className="px-4 py-2 rounded-xl text-xs font-semibold border border-[var(--maha-border)] bg-[var(--maha-bg)] hover:bg-[var(--maha-surface-alt)] cursor-pointer disabled:opacity-60"
+              >
+                {testingAI ? 'Testing Connection...' : 'Test AI Connection'}
+              </button>
+              {geminiKey && (
+                <button
+                  type="button"
+                  onClick={handleRemoveKey}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                >
+                  Remove Key
+                </button>
+              )}
+            </div>
 
             <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[var(--maha-surface-alt)] text-xs cursor-pointer">
               <input
@@ -692,20 +907,9 @@ export const SettingsModule: React.FC = () => {
               </span>
             </label>
 
-            <div className="flex flex-wrap gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={testingAI}
-                onClick={() => void handleTestAI()}
-                className="px-4 py-2 rounded-xl text-xs font-medium text-white cursor-pointer disabled:opacity-60"
-                style={{ backgroundColor: 'var(--deity-accent)' }}
-              >
-                {testingAI ? 'Checking Connection...' : 'Test AI Connection'}
-              </button>
-            </div>
-
             {aiStatus && (
               <div
+                data-testid="ai-key-status"
                 className={`p-3.5 rounded-xl text-xs flex items-start gap-2 ${
                   aiStatus.ok
                     ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -720,19 +924,111 @@ export const SettingsModule: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 4: PROFILE & LOCALE */}
+      {/* TAB 4: PROFILE & HOUSEHOLD LOCALE (EDIT / SAVE / CANCEL + AVATAR UPLOAD) */}
       {tab === 'profile' && (
-        <section className="max-w-2xl maha-card p-6 space-y-4">
-          <h2 className="font-display text-xl font-semibold">Profile &amp; Household Locale</h2>
+        <form onSubmit={(e) => void handleSaveProfile(e)} className="max-w-2xl maha-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-semibold">Profile &amp; Household Locale</h2>
+              <p className="text-xs text-[var(--maha-text-muted)] mt-0.5">
+                {isEditingProfile
+                  ? 'Update your details below and tap Save Changes.'
+                  : 'Tap Edit Profile to update your name, nickname, photo, city, or diet.'}
+              </p>
+            </div>
+            {!isEditingProfile && (
+              <button
+                type="button"
+                data-testid="edit-profile-btn"
+                onClick={handleStartEditProfile}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                style={{ backgroundColor: 'var(--deity-accent)' }}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit Profile</span>
+              </button>
+            )}
+          </div>
+
+          {/* Avatar Row */}
+          <div className="flex items-center gap-4 p-3.5 rounded-xl bg-[var(--maha-surface-alt)] border border-[var(--maha-border)]">
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                disabled={!isEditingProfile}
+                onClick={() => isEditingProfile && avatarInputRef.current?.click()}
+                aria-label="Upload profile photo"
+                className={`relative w-16 h-16 rounded-full overflow-hidden border-2 border-[var(--deity-gold)] bg-[var(--maha-surface)] flex items-center justify-center ${
+                  isEditingProfile ? 'cursor-pointer ring-2 ring-[var(--deity-accent)]/40' : 'cursor-default'
+                }`}
+              >
+                {draftAvatar ? (
+                  <img
+                    src={draftAvatar}
+                    alt={draftName || profile.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <img
+                    src={activeDeityTheme.avatarArtwork}
+                    alt={activeDeityTheme.deityName}
+                    className="w-full h-full object-cover"
+                  />
+                )}
+                {isEditingProfile && (
+                  <span className="absolute inset-0 bg-black/45 text-white flex items-center justify-center">
+                    <Camera className="w-5 h-5" />
+                  </span>
+                )}
+              </button>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handleAvatarFileChange(e)}
+                className="hidden"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-[var(--maha-text)] truncate">
+                {draftName || profile.name}
+              </p>
+              <p className="text-xs text-[var(--maha-text-muted)] truncate">
+                {profile.email || 'Personal MAHA Profile'}
+              </p>
+              {isEditingProfile && (
+                <div className="mt-1.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="text-xs font-semibold text-[var(--deity-accent)] hover:underline cursor-pointer"
+                  >
+                    Change Photo
+                  </button>
+                  {draftAvatar && (
+                    <button
+                      type="button"
+                      onClick={() => setDraftAvatar('')}
+                      className="text-xs font-medium text-[var(--maha-text-muted)] hover:text-rose-600 cursor-pointer"
+                    >
+                      Use Deity Avatar
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="prof-name" className="block text-xs font-medium mb-1">Full Name</label>
               <input
                 id="prof-name"
                 type="text"
-                value={profile.name}
-                onChange={(e) => updateProfile({ name: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm"
+                disabled={!isEditingProfile}
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm disabled:opacity-70 disabled:cursor-not-allowed"
               />
             </div>
             <div>
@@ -740,21 +1036,23 @@ export const SettingsModule: React.FC = () => {
               <input
                 id="prof-nick"
                 type="text"
-                value={profile.nickname}
-                onChange={(e) => updateProfile({ nickname: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm"
+                disabled={!isEditingProfile}
+                value={draftNickname}
+                onChange={(e) => setDraftNickname(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm disabled:opacity-70 disabled:cursor-not-allowed"
               />
             </div>
             <div>
               <label htmlFor="prof-dob" className="block text-xs font-medium mb-1">
-                Date of Birth {age !== null ? `(Age: ${age})` : ''}
+                Date of Birth {displayedAge !== null ? `(Age: ${displayedAge})` : ''}
               </label>
               <input
                 id="prof-dob"
                 type="date"
-                value={profile.dateOfBirth}
-                onChange={(e) => updateProfile({ dateOfBirth: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm"
+                disabled={!isEditingProfile}
+                value={draftDob}
+                onChange={(e) => setDraftDob(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm disabled:opacity-70 disabled:cursor-not-allowed"
               />
             </div>
             <div>
@@ -762,19 +1060,21 @@ export const SettingsModule: React.FC = () => {
               <input
                 id="prof-city"
                 type="text"
-                value={prefs.weatherCity}
-                onChange={(e) => updatePreferences({ weatherCity: e.target.value })}
+                disabled={!isEditingProfile}
+                value={draftWeatherCity}
+                onChange={(e) => setDraftWeatherCity(e.target.value)}
                 placeholder="Hyderabad"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm"
+                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm disabled:opacity-70 disabled:cursor-not-allowed"
               />
             </div>
             <div>
               <label htmlFor="prof-diet" className="block text-xs font-medium mb-1">Dietary Preference</label>
               <select
                 id="prof-diet"
-                value={profile.dietaryPreference}
-                onChange={(e) => updateProfile({ dietaryPreference: e.target.value as typeof profile.dietaryPreference })}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm"
+                disabled={!isEditingProfile}
+                value={draftDiet}
+                onChange={(e) => setDraftDiet(e.target.value as UserProfile['dietaryPreference'])}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 <option value="vegetarian">Vegetarian</option>
                 <option value="satvik">Satvik</option>
@@ -788,17 +1088,38 @@ export const SettingsModule: React.FC = () => {
               <input
                 id="prof-allergies"
                 type="text"
-                value={profile.allergies.join(', ')}
-                onChange={(e) =>
-                  updateProfile({
-                    allergies: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
-                  })
-                }
-                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm"
+                disabled={!isEditingProfile}
+                value={draftAllergies}
+                onChange={(e) => setDraftAllergies(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--maha-bg)] border border-[var(--maha-border)] text-sm disabled:opacity-70 disabled:cursor-not-allowed"
               />
             </div>
           </div>
-        </section>
+
+          {isEditingProfile && (
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[var(--maha-border)]">
+              <button
+                type="button"
+                data-testid="cancel-profile-btn"
+                onClick={handleCancelEditProfile}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[var(--maha-border)] text-xs font-semibold hover:bg-[var(--maha-surface-alt)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+              <button
+                type="submit"
+                data-testid="save-profile-btn"
+                disabled={savingProfile}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
+                style={{ backgroundColor: 'var(--deity-accent)' }}
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingProfile ? 'Saving...' : 'Save Changes'}</span>
+              </button>
+            </div>
+          )}
+        </form>
       )}
 
       {/* TAB 5: PRIVACY, CLOUD SYNC, PWA & DATA DELETION */}

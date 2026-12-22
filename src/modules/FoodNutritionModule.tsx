@@ -22,6 +22,8 @@ type FoodTab = 'log' | 'checker' | 'recipes';
 export const FoodNutritionModule: React.FC = () => {
   const {
     userData,
+    geminiKey,
+    setActiveModule,
     addFoodLog,
     deleteFoodLog,
     addRecipeToShopping,
@@ -86,9 +88,19 @@ export const FoodNutritionModule: React.FC = () => {
 
   const handleAIEstimate = async () => {
     if (!foodName.trim() && !photoPreview) return;
+    if (!geminiKey) {
+      pushToast(
+        'Gemini API Key Needed',
+        'Please save your personal Gemini API key in Settings → AI Companion to estimate meal nutrition.',
+        'warning'
+      );
+      setActiveModule('settings');
+      return;
+    }
     setEstimating(true);
     try {
       const est = await estimateFoodNutritionWithAI({
+        apiKey: geminiKey,
         description: foodName.trim() || 'Indian homemade meal',
         quantity,
         imageBase64: photoPreview?.base64,
